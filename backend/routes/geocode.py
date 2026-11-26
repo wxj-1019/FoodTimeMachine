@@ -74,3 +74,45 @@ def search_poi():
     provider = get_provider(provider_name)
     result = provider.search_poi(keywords, city, key)
     return jsonify(result)
+
+
+@geocode_bp.route('/api/nearby-restaurants', methods=['GET'])
+@login_required
+def nearby_restaurants():
+    """周边餐厅推荐：按坐标+半径搜索附近餐饮 POI"""
+    lat = request.args.get('lat')
+    lng = request.args.get('lng')
+    if not lat or not lng:
+        return jsonify({'error': '缺少坐标参数'}), 400
+
+    try:
+        lat_f = float(lat)
+        lng_f = float(lng)
+    except (TypeError, ValueError):
+        return jsonify({'error': '坐标参数格式错误'}), 400
+    if not (-90 <= lat_f <= 90 and -180 <= lng_f <= 180):
+        return jsonify({'error': '坐标超出有效范围'}), 400
+
+    try:
+        radius = int(request.args.get('radius', 1000))
+    except (TypeError, ValueError):
+        radius = 1000
+    radius = max(100, min(radius, 50000))  # 高德周边搜索上限 50km
+
+    try:
+        page = int(request.args.get('page', 1))
+    except (TypeError, ValueError):
+        page = 1
+    page = max(1, min(page, 100))
+
+    keywords = request.args.get('keywords', '').strip()
+
+    provider_name = get_map_provider()
+    key = get_map_key(provider_name)
+    if not map_key_configured(provider_name):
+        return jsonify({'success': False, 'error': f'{provider_name} 地图 API Key 未配置'}), 400
+
+    provider = get_provider(provider_name)
+    result = provider.search_poi_around(lat_f, lng_f, key, radius=radius,
+                                        keywords=keywords, category='food', page=page)
+    return jsonify(result)

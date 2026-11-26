@@ -132,6 +132,7 @@ def _apply_rate_limits(app, limiter):
         'misc.upload_batch_photos': "20 per minute",
         'couple.pair_couple': "10 per minute",
         'couple.create_couple_invite': "10 per minute",
+        'geocode.nearby_restaurants': "30 per minute",
     }
     for endpoint, limit in limits.items():
         if endpoint in app.view_functions:

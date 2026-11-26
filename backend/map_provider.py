@@ -7,6 +7,14 @@ import requests
 from abc import ABC, abstractmethod
 
 
+def _safe_float(value):
+    """安全转浮点数：容忍空串/空列表/None 等异常返回值"""
+    try:
+        return float(value)
+    except (TypeError, ValueError):
+        return None
+
+
 class MapProvider(ABC):
     """地图服务抽象基类"""
 
@@ -24,6 +32,11 @@ class MapProvider(ABC):
     def search_poi(self, keywords: str, city: str, key: str) -> dict:
         """搜索POI兴趣点"""
         pass
+
+    def search_poi_around(self, lat: float, lng: float, key: str, radius: int = 1000,
+                          keywords: str = '', category: str = 'food', page: int = 1) -> dict:
+        """周边POI搜索：按坐标+半径搜索附近兴趣点（默认不支持，由具体服务商实现）"""
+        return {'success': False, 'error': '该地图服务暂不支持周边搜索'}
 
 
 class AmapProvider(MapProvider):
@@ -111,6 +124,56 @@ class AmapProvider(MapProvider):
         except Exception:
             return {'success': False, 'error': '服务内部错误'}
 
+    def search_poi_around(self, lat: float, lng: float, key: str, radius: int = 1000,
+                          keywords: str = '', category: str = 'food', page: int = 1) -> dict:
+        """周边POI搜索（高德 v3/place/around，extensions=all 附带评分与人均）"""
+        try:
+            url = 'https://restapi.amap.com/v3/place/around'
+            params = {
+                'key': key,
+                'location': f'{lng},{lat}',
+                'radius': int(radius),
+                'keywords': keywords or '',
+                'offset': 20,
+                'page': int(page),
+                'extensions': 'all',
+                'output': 'JSON'
+            }
+            if category == 'food':
+                params['types'] = '020000'  # 餐饮服务大类
+            response = requests.get(url, params=params, timeout=5)
+            data = response.json()
+
+            if data['status'] == '1':
+                pois = []
+                for poi in data.get('pois', []):
+                    location = str(poi.get('location', '')).split(',')
+                    if len(location) != 2:
+                        continue
+                    biz_ext = poi.get('biz_ext') or {}
+                    photos = poi.get('photos') or []
+                    pois.append({
+                        'name': poi.get('name', ''),
+                        'address': poi.get('address', '') or '',
+                        'latitude': _safe_float(location[1]),
+                        'longitude': _safe_float(location[0]),
+                        'type': poi.get('type', ''),
+                        'tel': poi.get('tel', '') or '',
+                        'distance': _safe_float(poi.get('distance')),
+                        'rating': _safe_float(biz_ext.get('rating')),
+                        'avg_cost': _safe_float(biz_ext.get('cost')),
+                        'photo': photos[0].get('url') if photos and photos[0].get('url') else None
+                    })
+                return {
+                    'success': True,
+                    'provider': 'amap',
+                    'pois': pois,
+                    'count': _safe_float(data.get('count')) or 0
+                }
+            return {'success': False, 'provider': 'amap', 'error': data.get('info') or '未找到结果'}
+        except Exception:
+            return {'success': False, 'error': '服务内部错误'}
+
 
 class BaiduProvider(MapProvider):
     """百度地图"""
@@ -191,6 +254,48 @@ class BaiduProvider(MapProvider):
         except Exception:
             return {'success': False, 'error': '服务内部错误'}
 
+    def search_poi_around(self, lat: float, lng: float, key: str, radius: int = 1000,
+                          keywords: str = '', category: str = 'food', page: int = 1) -> dict:
+        """周边POI搜索（百度 place/v2/search，scope=2 附带评分）"""
+        try:
+            params = {
+                'ak': key,
+                'query': keywords or '美食',
+                'location': f'{lat},{lng}',
+                'radius': int(radius),
+                'scope': 2,
+                'output': 'json',
+                'page_size': 20,
+                'page_num': max(0, int(page) - 1)
+            }
+            if category == 'food':
+                params['tag'] = '美食'
+            response = requests.get('https://api.map.baidu.com/place/v2/search', params=params, timeout=5)
+            data = response.json()
+            if data.get('status') == 0:
+                pois = []
+                for poi in data.get('results', []):
+                    location = poi.get('location') or {}
+                    if 'lat' not in location or 'lng' not in location:
+                        continue
+                    detail = poi.get('detail_info') or {}
+                    pois.append({
+                        'name': poi.get('name', ''),
+                        'address': poi.get('address', '') or '',
+                        'latitude': _safe_float(location['lat']),
+                        'longitude': _safe_float(location['lng']),
+                        'type': poi.get('tag', ''),
+                        'tel': poi.get('telephone', '') or '',
+                        'distance': _safe_float(detail.get('distance')),
+                        'rating': _safe_float(detail.get('overall_rating')),
+                        'avg_cost': _safe_float(detail.get('price')),
+                        'photo': None
+                    })
+                return {'success': True, 'provider': 'baidu', 'pois': pois, 'count': len(pois)}
+            return {'success': False, 'provider': 'baidu', 'error': data.get('message') or '未找到结果'}
+        except Exception:
+            return {'success': False, 'error': '服务内部错误'}
+
 
 class TencentProvider(MapProvider):
     """腾讯地图"""
@@ -265,6 +370,45 @@ class TencentProvider(MapProvider):
                         'type': poi.get('category', '')
                     })
                 return {'success': True, 'provider': 'tencent', 'pois': pois}
+            return {'success': False, 'provider': 'tencent', 'error': data.get('message') or '未找到结果'}
+        except Exception:
+            return {'success': False, 'error': '服务内部错误'}
+
+    def search_poi_around(self, lat: float, lng: float, key: str, radius: int = 1000,
+                          keywords: str = '', category: str = 'food', page: int = 1) -> dict:
+        """周边POI搜索（腾讯 place/v1/search，boundary=nearby 按距离排序）"""
+        try:
+            params = {
+                'key': key,
+                'keyword': keywords or '美食',
+                'boundary': f'nearby({lat},{lng},{int(radius)})',
+                'page_size': 20,
+                'page_index': int(page),
+                'orderby': '_distance'
+            }
+            if category == 'food':
+                params['filter'] = 'category=美食'
+            response = requests.get('https://apis.map.qq.com/ws/place/v1/search', params=params, timeout=5)
+            data = response.json()
+            if data.get('status') == 0:
+                pois = []
+                for poi in data.get('data', []):
+                    location = poi.get('location') or {}
+                    if 'lat' not in location or 'lng' not in location:
+                        continue
+                    pois.append({
+                        'name': poi.get('title', ''),
+                        'address': poi.get('address', '') or '',
+                        'latitude': _safe_float(location['lat']),
+                        'longitude': _safe_float(location['lng']),
+                        'type': poi.get('category', ''),
+                        'tel': poi.get('tel', '') or '',
+                        'distance': _safe_float(poi.get('_distance')),
+                        'rating': None,  # 基础检索不含评分，需逐条详情接口，暂不联动
+                        'avg_cost': None,
+                        'photo': None
+                    })
+                return {'success': True, 'provider': 'tencent', 'pois': pois, 'count': len(pois)}
             return {'success': False, 'provider': 'tencent', 'error': data.get('message') or '未找到结果'}
         except Exception:
             return {'success': False, 'error': '服务内部错误'}

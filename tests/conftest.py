@@ -51,6 +51,8 @@ def client(tmp_path, monkeypatch):
     monkeypatch.setattr(app_module, 'UPLOAD_FOLDER', upload_dir)
 
     monkeypatch.setattr(database_module, 'RUNTIME_CONFIG_FILE', str(tmp_path / 'runtime_config.json'))
+    # 隔离机密配置文件，避免测试写入真实的 backend/runtime_secrets.json
+    monkeypatch.setattr(database_module, 'RUNTIME_SECRETS_FILE', str(tmp_path / 'runtime_secrets.json'))
     monkeypatch.setenv('DB_TYPE', 'sqlite')
     monkeypatch.setenv('DB_NAME', str(tmp_path / 'test.db'))
     os.makedirs(upload_dir, exist_ok=True)
