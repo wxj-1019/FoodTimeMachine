@@ -66,6 +66,7 @@
     <script src="js/food-wheel.js"></script>
     <script src="js/coord-transform.js"></script>
     <script src="js/nearby-food.js"></script>
+    <script src="js/food-rank.js"></script>
     <script src="js/couple-pair.js"></script>
     <script src="js/globe-conquest.js"></script>
     <script src="js/passport.js"></script>
@@ -136,6 +137,10 @@
                     <span>探索足迹地图</span>
                 </div>
                 <div class="map-actions-toggle">
+                    <button class="btn btn-xs btn-ghost" id="btn-map-highscore" onclick="toggleMapHighScore()" title="只看评分≥4的高分店">
+                        <span>⭐</span>
+                        <span id="map-highscore-text">只看高分</span>
+                    </button>
                     <button class="btn btn-xs btn-ghost" id="btn-toggle-map-fold" onclick="toggleMapFold()" title="折叠/展开地图">
                         <span data-icon="chevron-down" id="map-fold-icon"></span>
                         <span id="map-fold-text">收起地图</span>
@@ -218,6 +223,9 @@
                     <button type="button" class="feature-pill-btn pill-amber" onclick="NearbyFood.open()">
                         <span class="pill-icon-box" data-icon="utensils"></span><span id="nearby-pill-label">附近觅食</span>
                     </button>
+                    <button type="button" class="feature-pill-btn pill-amber" onclick="handleFeature('food-rank')">
+                        <span class="pill-icon-box" data-icon="trophy"></span><span id="food-rank-pill-label">城市美食榜</span>
+                    </button>
                     <button type="button" class="feature-pill-btn pill-emerald" onclick="PackingListModule.open()">
                         <span class="pill-icon-box" data-icon="briefcase"></span><span>行前清单</span>
                     </button>
@@ -294,6 +302,7 @@
 
             <div class="section-header">
                 <div class="section-title" id="records-title">📸 最近足迹</div>
+                <button class="btn btn-ghost btn-sm" id="btn-sort-distance" onclick="toggleDistanceSort()" title="按距离当前位置由近到远排序">📍 离我最近</button>
                 <button class="btn btn-ghost btn-sm" id="btn-clear-demo" style="display:none" onclick="clearDemoData()">🧹 清空示例数据</button>
                 <button class="btn btn-ghost btn-sm" onclick="handleFeature('timeline')" id="btn-all-records">查看全部 →</button>
             </div>
@@ -610,6 +619,7 @@
             const toolLabels = {
                 foodWheel: isEn ? 'Food Wheel' : '今天吃什么',
                 nearbyFood: isEn ? 'Nearby Eats' : '附近觅食',
+                foodRank: isEn ? 'Food Ranking' : '城市美食榜',
                 packingList: isEn ? 'Packing List' : '行前清单',
                 replay: isEn ? 'Replay' : '轨迹回放',
                 timeline: isEn ? 'Timeline' : '时光轨迹',
@@ -624,6 +634,8 @@
             if (btnFoodWheel) btnFoodWheel.textContent = toolLabels.foodWheel;
             const btnNearbyFood = document.querySelector('.feature-pill-btn[onclick*="NearbyFood"] span:last-child');
             if (btnNearbyFood) btnNearbyFood.textContent = toolLabels.nearbyFood;
+            const btnFoodRank = document.querySelector('.feature-pill-btn[onclick*="food-rank"] span:last-child');
+            if (btnFoodRank) btnFoodRank.textContent = toolLabels.foodRank;
             const btnPacking = document.querySelector('.feature-pill-btn[onclick*="PackingList"] span:last-child');
             if (btnPacking) btnPacking.textContent = toolLabels.packingList;
             const btnReplay = document.querySelector('.feature-pill-btn[onclick*="replay"] span:last-child');
@@ -1629,6 +1641,59 @@
             initMainMap();
         }
 
+        // 地图高分筛选：只显示评分 ≥4 的足迹（金色标记）
+        window._mapHighScoreOnly = false;
+        function toggleMapHighScore() {
+            window._mapHighScoreOnly = !window._mapHighScoreOnly;
+            const btn = document.getElementById('btn-map-highscore');
+            const text = document.getElementById('map-highscore-text');
+            const isEn = currentLang === 'en';
+            if (btn) btn.style.background = window._mapHighScoreOnly ? 'linear-gradient(135deg,#FDE047,#F59E0B)' : '';
+            if (btn) btn.style.color = window._mapHighScoreOnly ? '#1a1a1a' : '';
+            if (text) text.textContent = window._mapHighScoreOnly ? (isEn ? 'High-Rated Only ✓' : '只看高分 ✓') : (isEn ? 'High-Rated Only' : '只看高分');
+            initMainMap();
+        }
+
+        // 距离排序：按当前位置由近到远排列足迹卡片（GCJ-02，与底图一致）
+        window._sortByDistance = false;
+        window._myLocation = null;
+        function _haversineMeters(lat1, lng1, lat2, lng2) {
+            const R = 6371000;
+            const dLat = (lat2 - lat1) * Math.PI / 180;
+            const dLng = (lng2 - lng1) * Math.PI / 180;
+            const a = Math.sin(dLat / 2) ** 2 +
+                Math.cos(lat1 * Math.PI / 180) * Math.cos(lat2 * Math.PI / 180) * Math.sin(dLng / 2) ** 2;
+            return 2 * R * Math.asin(Math.sqrt(a));
+        }
+        function _recordDistanceText(r) {
+            if (!window._myLocation || r.latitude === null || r.latitude === undefined) return '';
+            const d = _haversineMeters(window._myLocation.lat, window._myLocation.lng, parseFloat(r.latitude), parseFloat(r.longitude));
+            if (isNaN(d)) return '';
+            return d >= 1000 ? `${(d / 1000).toFixed(1)}km` : `${Math.round(d)}m`;
+        }
+        function toggleDistanceSort() {
+            const btn = document.getElementById('btn-sort-distance');
+            const isEn = currentLang === 'en';
+            if (!window._sortByDistance) {
+                // 开启：先定位（WGS-84 → GCJ-02），成功后重渲染
+                if (!navigator.geolocation) { toast(isEn ? 'Geolocation unsupported' : '当前浏览器不支持定位'); return; }
+                toast(isEn ? 'Locating...' : '⏳ 正在定位...');
+                navigator.geolocation.getCurrentPosition((pos) => {
+                    const c = (typeof CoordTransform !== 'undefined')
+                        ? CoordTransform.wgs84ToGcj84(pos.coords.latitude, pos.coords.longitude)
+                        : { lat: pos.coords.latitude, lng: pos.coords.longitude };
+                    window._myLocation = c;
+                    window._sortByDistance = true;
+                    if (btn) { btn.style.background = 'linear-gradient(135deg,#0D9488,#06B6D4)'; btn.style.color = '#fff'; }
+                    render();
+                }, () => { toast(isEn ? 'Location failed' : '❌ 定位失败，请检查定位权限'); });
+            } else {
+                window._sortByDistance = false;
+                if (btn) { btn.style.background = ''; btn.style.color = ''; }
+                render();
+            }
+        }
+
         function updateCoupleUI() {
             const btn = document.getElementById('couple-toggle-btn');
             const pill = document.getElementById('couple-filter-pill');
@@ -1758,7 +1823,16 @@
             } else {
                 grid.style.display = 'grid';
                 empty.style.display = 'none';
-                const recentRecords = filtered.slice(0, 12);
+                let displayRecords = filtered;
+                if (window._sortByDistance && window._myLocation) {
+                    // 距离排序：有坐标的按由近到远，无坐标的排最后
+                    displayRecords = [...filtered].sort((a, b) => {
+                        const da = (a.latitude == null) ? Infinity : _haversineMeters(window._myLocation.lat, window._myLocation.lng, parseFloat(a.latitude), parseFloat(a.longitude));
+                        const db = (b.latitude == null) ? Infinity : _haversineMeters(window._myLocation.lat, window._myLocation.lng, parseFloat(b.latitude), parseFloat(b.longitude));
+                        return da - db;
+                    });
+                }
+                const recentRecords = displayRecords.slice(0, 12);
                 grid.innerHTML = recentRecords.map((r, i) => {
                     const isLove = !!(r.is_couple || r.mode === 'love');
                     const tagClass = r.mode === 'food' ? 'tag-food' : (r.mode === 'love' ? 'tag-love' : 'tag-travel');
@@ -1776,6 +1850,7 @@
                                 <div class="photo-card-title">${escapeHtml(r.title)}</div>
                                 <div class="photo-card-meta">
                                     ${r.location ? `<span>📍 ${escapeHtml(r.location)}</span>` : ''}
+                                    ${(window._sortByDistance && _recordDistanceText(r)) ? `<span style="color:#0D9488;font-weight:700">🧭 ${_recordDistanceText(r)}</span>` : ''}
                                     <span>📅 ${escapeHtml(r.date||'')}</span>
                                     ${r.rating ? `<span>⭐ ${escapeHtml(r.rating)}</span>` : ''}
                                     ${r.price ? `<span style="color:#F59E0B;font-weight:700;margin-left:auto">${priceLabel}</span>` : ''}
@@ -3219,6 +3294,11 @@
                     CityModule.load(function() { CityModule.render(); });
                     break;
 
+                case 'food-rank':
+                    showFeatureModal('🏆 城市美食榜', '<div id="modal-body-food-rank"></div>');
+                    FoodRankModule.render();
+                    break;
+
                 case 'export':
                     showFeatureModal('📦 数据导出', '<div id="modal-body-export"></div>');
                     ExportModule.render();
@@ -3293,7 +3373,11 @@
             const emptyEl = document.getElementById('map-empty');
             if (!el) return;
 
-            const located = getLocatedRecords();
+            const allLocated = getLocatedRecords();
+            // 高分筛选：评分 ≥4 的足迹才上图
+            const located = window._mapHighScoreOnly
+                ? allLocated.filter(r => (r.rating || 0) >= 4)
+                : allLocated;
             if (!located.length) {
                 el.style.display = 'none';
                 if (emptyEl) emptyEl.style.display = 'flex';
@@ -3418,6 +3502,7 @@
                 const bounds = L.latLngBounds();
                 located.forEach((r, i) => {
                     const isCouple = !!(r.is_couple || r.mode === 'love');
+                    const isHighScore = (r.rating || 0) >= 4;
                     let pinBg = 'background:linear-gradient(135deg,#3B82F6,#06B6D4)';
                     let emoji = '✈️';
                     if (isCouple) {
@@ -3426,6 +3511,11 @@
                     } else if (r.mode === 'food') {
                         pinBg = 'background:linear-gradient(135deg,#F59E0B,#EF4444)';
                         emoji = '🍜';
+                    }
+                    if (isHighScore) {
+                        // 高分店（⭐≥4）专属鎏金标记
+                        pinBg = 'background:linear-gradient(135deg,#FDE047,#F59E0B)';
+                        emoji = '⭐';
                     }
 
                     const customIcon = L.divIcon({
@@ -3559,6 +3649,7 @@
                 const bounds = L.latLngBounds();
                 located.forEach((r, i) => {
                     const isCouple = !!(r.is_couple || r.mode === 'love');
+                    const isHighScore = (r.rating || 0) >= 4;
                     let pinBg = 'background:linear-gradient(135deg,#3B82F6,#06B6D4)';
                     let emoji = '✈️';
                     if (isCouple) {
@@ -3567,6 +3658,11 @@
                     } else if (r.mode === 'food') {
                         pinBg = 'background:linear-gradient(135deg,#F59E0B,#EF4444)';
                         emoji = '🍜';
+                    }
+                    if (isHighScore) {
+                        // 高分店（⭐≥4）专属鎏金标记
+                        pinBg = 'background:linear-gradient(135deg,#FDE047,#F59E0B)';
+                        emoji = '⭐';
                     }
 
                     const customIcon = L.divIcon({

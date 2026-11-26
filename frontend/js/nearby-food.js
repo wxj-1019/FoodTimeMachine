@@ -95,10 +95,16 @@ const NearbyFood = {
         );
     },
 
+    /** 获取当前生效的 Leaflet 地图实例（index.html 引擎优先，map.js 引擎兜底） */
+    getActiveMap() {
+        return window.leafletMapInstance || window.mapInstance || null;
+    },
+
     /** 使用地图中心作为检索原点（瓦片即 GCJ-02，无需转换） */
     fallbackToMapCenter() {
-        if (window.mapInstance) {
-            const center = window.mapInstance.getCenter();
+        const map = this.getActiveMap();
+        if (map) {
+            const center = map.getCenter();
             this.lat = center.lat;
             this.lng = center.lng;
             this.setStatus(`ℹ️ ${t('nearbyUseMapCenter')}`);
@@ -236,17 +242,18 @@ const NearbyFood = {
         // 滚动到地图区块并缩放定位
         const mapEl = document.getElementById('footprint-map');
         if (mapEl) mapEl.scrollIntoView({ behavior: 'smooth', block: 'center' });
-        if (typeof zoomToRecord === 'function') zoomToRecord(poi.latitude, poi.longitude);
-        // 放置临时标记
-        if (window.mapInstance) {
-            if (this._tempMarker) window.mapInstance.removeLayer(this._tempMarker);
+        const map = this.getActiveMap();
+        if (map) {
+            map.flyTo([poi.latitude, poi.longitude], 15, { duration: 1.2 });
+            // 放置临时标记
+            if (this._tempMarker) map.removeLayer(this._tempMarker);
             this._tempMarker = L.marker([poi.latitude, poi.longitude], {
                 icon: L.divIcon({
                     html: '<div style="width:14px;height:14px;border-radius:50%;background:#F59E0B;border:3px solid #fff;box-shadow:0 2px 8px rgba(0,0,0,0.4);"></div>',
                     className: '',
                     iconSize: [20, 20]
                 })
-            }).addTo(window.mapInstance).bindPopup(`<b>${escapeHtml(poi.name)}</b><br>${escapeHtml(poi.address || '')}`);
+            }).addTo(map).bindPopup(`<b>${escapeHtml(poi.name)}</b><br>${escapeHtml(poi.address || '')}`);
             this._tempMarker.openPopup();
         }
         toast(`🗺️ ${t('nearbyLocated')}: ${poi.name}`);

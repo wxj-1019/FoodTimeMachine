@@ -135,7 +135,15 @@ const i18n = {
         nearbyViewMap: '地图',
         nearbyRecordBtn: '记入足迹',
         nearbyLocated: '已定位到',
-        nearbyPrefilled: '已预填，补照片后即可保存'
+        nearbyPrefilled: '已预填，补照片后即可保存',
+
+        // City Food Ranking 城市美食榜
+        foodRankBtn: '城市美食榜',
+        foodRankTitle: '🏆 城市美食榜',
+        foodRankEmpty: '还没有美食打卡记录，去「附近觅食」探索并记录第一家吧',
+        foodRankVisited: '打卡 {count} 次',
+        foodRankHigh: '高分店 {count} 家',
+        foodRankBest: '当地最佳'
     },
     en: {
         // Header
@@ -269,7 +277,15 @@ const i18n = {
         nearbyViewMap: 'Map',
         nearbyRecordBtn: 'Log it',
         nearbyLocated: 'Located at',
-        nearbyPrefilled: 'Prefilled, add photos then save'
+        nearbyPrefilled: 'Prefilled, add photos then save',
+
+        // City Food Ranking
+        foodRankBtn: 'Food Ranking',
+        foodRankTitle: '🏆 City Food Ranking',
+        foodRankEmpty: 'No food check-ins yet. Explore with Nearby Eats and log your first one!',
+        foodRankVisited: '{count} visits',
+        foodRankHigh: '{count} high-rated',
+        foodRankBest: 'Top pick'
     }
 };
 
