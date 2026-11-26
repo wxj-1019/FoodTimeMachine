@@ -800,7 +800,14 @@ class SQLiteRecordStore(RecordStore):
             self._ensure_column(conn, 'users', 'expires_at', "expires_at TEXT")
             self._ensure_column(conn, 'users', 'partner_id', "partner_id TEXT DEFAULT ''")
             self._ensure_column(conn, 'users', 'couple_space_id', "couple_space_id TEXT DEFAULT ''")
+            admin_cols = [row[1] for row in conn.execute("PRAGMA table_info(users)").fetchall()]
             self._ensure_column(conn, 'users', 'is_admin', "is_admin INTEGER DEFAULT 0")
+            if 'is_admin' not in admin_cols:
+                # 旧库首次引入 is_admin 列：回填最早注册用户为管理员，与新建库规则一致
+                conn.execute("""
+                    UPDATE users SET is_admin = 1
+                    WHERE id = (SELECT id FROM users ORDER BY created_at LIMIT 1)
+                """)
             self._ensure_column(conn, 'expenses', 'owner_id', "owner_id TEXT DEFAULT ''")
 
     def _init_features_table(self):

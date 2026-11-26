@@ -184,3 +184,49 @@ class TestAdminRBAC:
         token = json.loads(resp.data)['token']
         headers = {'Authorization': f'Bearer {token}'}
         assert client.get('/api/admin/overview', headers=headers).status_code == 200
+
+
+def test_legacy_db_admin_backfill(tmp_path):
+    """旧库（无 is_admin 列）迁移时，最早注册用户自动回填为管理员"""
+    import sqlite3
+    from backend.database import SQLiteRecordStore
+
+    db = tmp_path / 'legacy.db'
+    conn = sqlite3.connect(db)
+    conn.executescript("""
+        CREATE TABLE users (
+            id TEXT PRIMARY KEY,
+            username TEXT UNIQUE NOT NULL,
+            password_hash TEXT NOT NULL,
+            created_at TEXT NOT NULL
+        );
+        CREATE TABLE records (
+            id TEXT PRIMARY KEY,
+            mode TEXT DEFAULT 'travel',
+            title TEXT,
+            description TEXT,
+            location TEXT,
+            latitude REAL,
+            longitude REAL,
+            date TEXT,
+            rating INTEGER,
+            price REAL,
+            tags TEXT,
+            metadata TEXT,
+            images TEXT,
+            owner_id TEXT,
+            revision INTEGER DEFAULT 1,
+            created_at TEXT,
+            updated_at TEXT
+        );
+        INSERT INTO users VALUES ('u1', 'old_first', 'x', '2020-01-01T00:00:00');
+        INSERT INTO users VALUES ('u2', 'old_second', 'x', '2021-01-01T00:00:00');
+    """)
+    conn.commit()
+    conn.close()
+
+    store = SQLiteRecordStore(str(db))
+    first = store.get_user_by_id('u1')
+    second = store.get_user_by_id('u2')
+    assert first['is_admin'] == 1   # 最早用户回填为管理员
+    assert second['is_admin'] == 0
