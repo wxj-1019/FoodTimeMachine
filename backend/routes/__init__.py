@@ -17,7 +17,8 @@ def register_blueprints(app: Flask):
     from .admin import admin_bp
     from .wechat import wechat_bp
     from .couple import couple_bp
-    
+    from .share import share_bp
+
     app.register_blueprint(auth_bp)
     app.register_blueprint(records_bp)
     app.register_blueprint(upload_bp)
@@ -30,3 +31,4 @@ def register_blueprints(app: Flask):
     app.register_blueprint(admin_bp)
     app.register_blueprint(wechat_bp)
     app.register_blueprint(couple_bp)
+    app.register_blueprint(share_bp)

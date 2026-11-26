@@ -133,6 +133,9 @@ def _apply_rate_limits(app, limiter):
         'couple.pair_couple': "10 per minute",
         'couple.create_couple_invite': "10 per minute",
         'geocode.nearby_restaurants': "30 per minute",
+        'share.create_share_link': "10 per minute",
+        'share.get_share_data': "60 per minute",
+        'share.share_media': "120 per minute",
     }
     for endpoint, limit in limits.items():
         if endpoint in app.view_functions:

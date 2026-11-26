@@ -1,0 +1,180 @@
+"""
+足迹 - 轻量只读分享 API 蓝图
+生成公开只读链接：好友无需注册即可浏览筛选后的足迹（可选密码保护），
+图片经后端代理流式输出，避免向 URL 泄露任何用户凭据。
+"""
+import os
+import secrets
+from datetime import datetime, timedelta
+
+from flask import Blueprint, request, jsonify, send_from_directory, g
+
+from backend import helpers
+from backend.auth import login_required, hash_password, check_password
+from backend.helpers import get_record_store
+
+share_bp = Blueprint('share', __name__)
+
+# 分享有效期选项（天）
+ALLOWED_EXPIRY_DAYS = {1, 7, 30, 90, 365}
+ALLOWED_MODE_FILTERS = {'all', 'food', 'travel'}
+
+
+def _share_is_accessible(link: dict) -> bool:
+    """校验分享链接可用：未撤销且未过期。"""
+    if not link or link.get('revoked'):
+        return False
+    expires_at = link.get('expires_at')
+    if expires_at and expires_at < datetime.now().isoformat():
+        return False
+    return True
+
+
+def _password_ok(link: dict, password) -> bool:
+    """校验分享密码；无密码的分享直接放行。"""
+    if not link.get('password_hash'):
+        return True
+    return bool(password) and check_password(str(password), link['password_hash'])
+
+
+def _filtered_records(link: dict) -> list:
+    """按分享配置过滤 owner 的记录并做只读脱敏投影。"""
+    store = get_record_store()
+    mode_filter = link.get('mode_filter') or 'all'
+    records = store.list(mode=None if mode_filter == 'all' else mode_filter,
+                         owner_id=link['owner_id'])
+    if link.get('high_score_only'):
+        records = [r for r in records if (r.get('rating') or 0) >= 4]
+
+    token = link['token']
+    sanitized = []
+    for r in records:
+        images = []
+        for url in (r.get('images') or []):
+            filename = os.path.basename(str(url).split('?')[0])
+            if filename:
+                images.append(f'/api/share/{token}/media/{filename}')
+        sanitized.append({
+            'id': r.get('id'),
+            'mode': r.get('mode'),
+            'title': r.get('title'),
+            'description': r.get('description'),
+            'location': r.get('location'),
+            'latitude': r.get('latitude'),
+            'longitude': r.get('longitude'),
+            'date': r.get('date'),
+            'rating': r.get('rating'),
+            'price': r.get('price'),
+            'images': images
+        })
+    sanitized.sort(key=lambda r: r.get('date') or '', reverse=True)
+    return sanitized
+
+
+@share_bp.route('/api/share-links', methods=['POST'])
+@login_required
+def create_share_link():
+    """创建只读分享链接（可选密码保护与有效期）"""
+    store = get_record_store()
+    owner_id = g.current_user['user_id']
+
+    data = request.get_json(silent=True) or {}
+    mode_filter = data.get('modeFilter', 'all')
+    if mode_filter not in ALLOWED_MODE_FILTERS:
+        return jsonify({'error': '无效的分享范围'}), 400
+    high_score_only = bool(data.get('highScoreOnly', False))
+
+    password = (data.get('password') or '').strip()
+    if password and len(password) < 4:
+        return jsonify({'error': '分享密码至少 4 位'}), 400
+    password_hash = hash_password(password) if password else None
+
+    try:
+        expires_days = int(data.get('expiresInDays', 0))
+    except (TypeError, ValueError):
+        expires_days = 0
+    expires_at = None
+    if expires_days:
+        if expires_days not in ALLOWED_EXPIRY_DAYS:
+            return jsonify({'error': '无效的有效期选项'}), 400
+        expires_at = (datetime.now() + timedelta(days=expires_days)).isoformat()
+
+    token = secrets.token_urlsafe(16)
+    link = store.create_share_link(owner_id, token, mode_filter=mode_filter,
+                                   high_score_only=high_score_only,
+                                   password_hash=password_hash,
+                                   expires_at=expires_at)
+    link.pop('password_hash', None)
+    link['has_password'] = bool(password_hash)
+    return jsonify(link), 201
+
+
+@share_bp.route('/api/share-links', methods=['GET'])
+@login_required
+def list_share_links():
+    """列出我的分享链接"""
+    store = get_record_store()
+    links = store.list_share_links(g.current_user['user_id'])
+    for l in links:
+        has_pw = bool(l.pop('password_hash', None))
+        l['has_password'] = has_pw
+    return jsonify({'links': links})
+
+
+@share_bp.route('/api/share-links/<token>', methods=['DELETE'])
+@login_required
+def revoke_share_link(token):
+    """撤销分享链接"""
+    store = get_record_store()
+    ok = store.revoke_share_link(token, g.current_user['user_id'])
+    if not ok:
+        return jsonify({'error': '分享链接不存在或无权操作'}), 404
+    return jsonify({'success': True})
+
+
+@share_bp.route('/api/share/<token>', methods=['POST'])
+def get_share_data(token):
+    """公开只读获取分享数据（带密码的分享需提交 password）"""
+    store = get_record_store()
+    link = store.get_share_link(token)
+    if not _share_is_accessible(link):
+        return jsonify({'error': '分享不存在或已失效'}), 404
+
+    data = request.get_json(silent=True) or {}
+    if not _password_ok(link, data.get('password')):
+        return jsonify({'error': '密码错误', 'need_password': True}), 401
+
+    owner = store.get_user_by_id(link['owner_id'])
+    return jsonify({
+        'success': True,
+        'owner_name': owner.get('username') if owner else '',
+        'mode_filter': link.get('mode_filter') or 'all',
+        'high_score_only': bool(link.get('high_score_only')),
+        'records': _filtered_records(link)
+    })
+
+
+@share_bp.route('/api/share/<token>/media/<path:filename>', methods=['GET'])
+def share_media(token, filename):
+    """公开媒体代理：仅允许输出该分享记录实际引用的本地图片文件"""
+    store = get_record_store()
+    link = store.get_share_link(token)
+    if not _share_is_accessible(link):
+        return jsonify({'error': '分享不存在或已失效'}), 404
+
+    # 带密码的分享，图片请求需携带相同密码（img 标签无法 POST 的折衷）
+    if link.get('password_hash'):
+        pw = request.args.get('pw', '')
+        if not check_password(pw, link['password_hash']):
+            return jsonify({'error': '密码错误'}), 401
+
+    # 安全校验：文件名必须被该 owner 的（过滤后）记录引用，防越权遍历
+    filename = os.path.basename(filename)
+    referenced = set()
+    for r in store.list(owner_id=link['owner_id']):
+        for url in (r.get('images') or []):
+            referenced.add(os.path.basename(str(url).split('?')[0]))
+    if filename not in referenced:
+        return jsonify({'error': '未找到该分享图片'}), 404
+
+    return send_from_directory(helpers.UPLOAD_FOLDER, filename)

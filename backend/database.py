@@ -118,6 +118,21 @@ class RecordStore:
         """检查用户对媒体文件的访问授权。"""
         raise NotImplementedError
 
+    # ---- Share Links (只读分享) ----
+    def create_share_link(self, owner_id: str, token: str, mode_filter: str = 'all',
+                          high_score_only: bool = False, password_hash: str = None,
+                          expires_at: str = None) -> dict:
+        raise NotImplementedError
+
+    def get_share_link(self, token: str) -> Optional[dict]:
+        raise NotImplementedError
+
+    def list_share_links(self, owner_id: str) -> list:
+        raise NotImplementedError
+
+    def revoke_share_link(self, token: str, owner_id: str) -> bool:
+        raise NotImplementedError
+
 
 def _atomic_json_write(filepath: str, data: Any):
     """安全原子化写入 JSON 文件（写入临时文件 -> fsync 刷盘 -> 平台级原子重命名），避免进程意外退出导致文件损坏。"""
@@ -399,6 +414,61 @@ class JsonRecordStore(RecordStore):
         spaces_file = os.path.join(os.path.dirname(self.metadata_file), 'couple_spaces.json')
         with open(spaces_file, 'w', encoding='utf-8') as f:
             json.dump(spaces, f, ensure_ascii=False, indent=2)
+
+    def _load_share_links(self) -> list:
+        links_file = os.path.join(os.path.dirname(self.metadata_file), 'share_links.json')
+        if os.path.exists(links_file):
+            try:
+                with open(links_file, 'r', encoding='utf-8') as f:
+                    return json.load(f)
+            except Exception:
+                return []
+        return []
+
+    def _save_share_links(self, links: list):
+        links_file = os.path.join(os.path.dirname(self.metadata_file), 'share_links.json')
+        with open(links_file, 'w', encoding='utf-8') as f:
+            json.dump(links, f, ensure_ascii=False, indent=2)
+
+    def create_share_link(self, owner_id: str, token: str, mode_filter: str = 'all',
+                          high_score_only: bool = False, password_hash: str = None,
+                          expires_at: str = None) -> dict:
+        links = [l for l in self._load_share_links() if l.get('token') != token]
+        item = {
+            'token': token,
+            'owner_id': owner_id,
+            'mode_filter': mode_filter or 'all',
+            'high_score_only': bool(high_score_only),
+            'password_hash': password_hash,
+            'revoked': False,
+            'created_at': datetime.now().isoformat(),
+            'expires_at': expires_at
+        }
+        links.append(item)
+        self._save_share_links(links)
+        return item
+
+    def get_share_link(self, token: str) -> Optional[dict]:
+        for l in self._load_share_links():
+            if l.get('token') == token:
+                return l
+        return None
+
+    def list_share_links(self, owner_id: str) -> list:
+        links = [l for l in self._load_share_links() if l.get('owner_id') == owner_id and not l.get('revoked')]
+        links.sort(key=lambda l: l.get('created_at', ''), reverse=True)
+        return links
+
+    def revoke_share_link(self, token: str, owner_id: str) -> bool:
+        links = self._load_share_links()
+        found = False
+        for l in links:
+            if l.get('token') == token and l.get('owner_id') == owner_id:
+                l['revoked'] = True
+                found = True
+        if found:
+            self._save_share_links(links)
+        return found
 
     def create_couple_invite(self, owner_id: str, code: str, expires_at: str) -> dict:
         invites = [i for i in self._load_couple_invites() if i.get('owner_id') != owner_id]
@@ -764,6 +834,18 @@ class SQLiteRecordStore(RecordStore):
                     created_at TEXT NOT NULL
                 )
             """)
+            conn.execute("""
+                CREATE TABLE IF NOT EXISTS share_links (
+                    token TEXT PRIMARY KEY,
+                    owner_id TEXT NOT NULL,
+                    mode_filter TEXT NOT NULL DEFAULT 'all',
+                    high_score_only INTEGER NOT NULL DEFAULT 0,
+                    password_hash TEXT,
+                    revoked INTEGER NOT NULL DEFAULT 0,
+                    created_at TEXT NOT NULL,
+                    expires_at TEXT
+                )
+            """)
             conn.execute("CREATE INDEX IF NOT EXISTS idx_couple_invites_owner ON couple_invites(owner_id)")
             conn.execute("CREATE INDEX IF NOT EXISTS idx_couple_spaces_users ON couple_spaces(user_a_id, user_b_id)")
             self._ensure_column(conn, 'records', 'revision', "revision INTEGER DEFAULT 1")
@@ -1071,6 +1153,47 @@ class SQLiteRecordStore(RecordStore):
             """, (code, owner_id, now, expires_at))
             conn.commit()
         return {'code': code, 'owner_id': owner_id, 'created_at': now, 'expires_at': expires_at}
+
+    # ---- Share Links (只读分享) ----
+    def create_share_link(self, owner_id: str, token: str, mode_filter: str = 'all',
+                          high_score_only: bool = False, password_hash: str = None,
+                          expires_at: str = None) -> dict:
+        now = datetime.now().isoformat()
+        with self._connect() as conn:
+            conn.execute("""
+                INSERT OR REPLACE INTO share_links
+                    (token, owner_id, mode_filter, high_score_only, password_hash, revoked, created_at, expires_at)
+                VALUES (?, ?, ?, ?, ?, 0, ?, ?)
+            """, (token, owner_id, mode_filter or 'all', 1 if high_score_only else 0,
+                  password_hash, now, expires_at))
+            conn.commit()
+        return {
+            'token': token, 'owner_id': owner_id, 'mode_filter': mode_filter or 'all',
+            'high_score_only': bool(high_score_only), 'password_hash': password_hash,
+            'revoked': False, 'created_at': now, 'expires_at': expires_at
+        }
+
+    def get_share_link(self, token: str) -> Optional[dict]:
+        with self._connect() as conn:
+            row = conn.execute("SELECT * FROM share_links WHERE token = ?", (token,)).fetchone()
+            return dict(row) if row else None
+
+    def list_share_links(self, owner_id: str) -> list:
+        with self._connect() as conn:
+            rows = conn.execute(
+                "SELECT * FROM share_links WHERE owner_id = ? AND revoked = 0 ORDER BY created_at DESC",
+                (owner_id,)
+            ).fetchall()
+            return [dict(r) for r in rows]
+
+    def revoke_share_link(self, token: str, owner_id: str) -> bool:
+        with self._connect() as conn:
+            cur = conn.execute(
+                "UPDATE share_links SET revoked = 1 WHERE token = ? AND owner_id = ?",
+                (token, owner_id)
+            )
+            conn.commit()
+            return cur.rowcount > 0
 
     def get_couple_invite(self, code: str) -> Optional[dict]:
         now = datetime.now().isoformat()
