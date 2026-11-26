@@ -111,7 +111,31 @@ const i18n = {
         noValidLinks: '未找到有效链接',
         
         // Months
-        months: ['一月', '二月', '三月', '四月', '五月', '六月', '七月', '八月', '九月', '十月', '十一月', '十二月']
+        months: ['一月', '二月', '三月', '四月', '五月', '六月', '七月', '八月', '九月', '十月', '十一月', '十二月'],
+
+        // Nearby Food Explorer 附近觅食
+        nearbyBtn: '附近觅食',
+        nearbyTitle: '附近觅食 · 探店雷达',
+        nearbyRelocate: '重新定位',
+        nearbyKeywordsPlaceholder: '想吃什么？如：火锅、日料…',
+        nearbySearchBtn: '搜索',
+        nearbyLocating: '正在获取定位',
+        nearbyLocateFailed: '定位失败，已改用地图中心搜索',
+        nearbyUseMapCenter: '已使用当前地图中心作为搜索原点',
+        nearbyNoLocation: '无法获取位置，请先打开地图或允许定位权限',
+        nearbySearching: '正在探索附近的美味',
+        nearbyFound: '发现 {count} 家附近餐厅',
+        nearbyOrigin: '原点',
+        nearbyNone: '附近暂无发现，试试扩大半径或换个关键词',
+        nearbyReqFailed: '请求失败',
+        nearbyNoMore: '没有更多结果了',
+        nearbyLoadMore: '加载更多',
+        nearbyPerPerson: '人',
+        nearbyNoAddress: '暂无地址信息',
+        nearbyViewMap: '地图',
+        nearbyRecordBtn: '记入足迹',
+        nearbyLocated: '已定位到',
+        nearbyPrefilled: '已预填，补照片后即可保存'
     },
     en: {
         // Header
@@ -221,7 +245,31 @@ const i18n = {
         noValidLinks: 'No valid links found',
         
         // Months
-        months: ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December']
+        months: ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'],
+
+        // Nearby Food Explorer
+        nearbyBtn: 'Nearby Eats',
+        nearbyTitle: 'Nearby Eats · Food Radar',
+        nearbyRelocate: 'Relocate',
+        nearbyKeywordsPlaceholder: 'Craving? e.g. hotpot, sushi…',
+        nearbySearchBtn: 'Search',
+        nearbyLocating: 'Getting location',
+        nearbyLocateFailed: 'Location failed, using map center instead',
+        nearbyUseMapCenter: 'Using current map center as origin',
+        nearbyNoLocation: 'No location available, open the map or allow location access',
+        nearbySearching: 'Exploring nearby restaurants',
+        nearbyFound: 'Found {count} restaurants nearby',
+        nearbyOrigin: 'Origin',
+        nearbyNone: 'Nothing found nearby, try a larger radius or different keywords',
+        nearbyReqFailed: 'Request failed',
+        nearbyNoMore: 'No more results',
+        nearbyLoadMore: 'Load more',
+        nearbyPerPerson: 'pp',
+        nearbyNoAddress: 'No address info',
+        nearbyViewMap: 'Map',
+        nearbyRecordBtn: 'Log it',
+        nearbyLocated: 'Located at',
+        nearbyPrefilled: 'Prefilled, add photos then save'
     }
 };
 

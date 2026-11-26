@@ -64,6 +64,8 @@
     <script src="js/replay.js"></script>
     <script src="js/quick-catch.js"></script>
     <script src="js/food-wheel.js"></script>
+    <script src="js/coord-transform.js"></script>
+    <script src="js/nearby-food.js"></script>
     <script src="js/couple-pair.js"></script>
     <script src="js/globe-conquest.js"></script>
     <script src="js/passport.js"></script>
@@ -212,6 +214,9 @@
                 <div class="hub-tool-dock">
                     <button type="button" class="feature-pill-btn pill-amber" onclick="FoodWheel.open()">
                         <span class="pill-icon-box" data-icon="dices"></span><span>今天吃什么</span>
+                    </button>
+                    <button type="button" class="feature-pill-btn pill-amber" onclick="NearbyFood.open()">
+                        <span class="pill-icon-box" data-icon="utensils"></span><span id="nearby-pill-label">附近觅食</span>
                     </button>
                     <button type="button" class="feature-pill-btn pill-emerald" onclick="PackingListModule.open()">
                         <span class="pill-icon-box" data-icon="briefcase"></span><span>行前清单</span>
@@ -604,6 +609,7 @@
             // 4. 工具栏按钮 (Tool Dock)
             const toolLabels = {
                 foodWheel: isEn ? 'Food Wheel' : '今天吃什么',
+                nearbyFood: isEn ? 'Nearby Eats' : '附近觅食',
                 packingList: isEn ? 'Packing List' : '行前清单',
                 replay: isEn ? 'Replay' : '轨迹回放',
                 timeline: isEn ? 'Timeline' : '时光轨迹',
@@ -616,6 +622,8 @@
             };
             const btnFoodWheel = document.querySelector('.feature-pill-btn[onclick*="FoodWheel"] span:last-child');
             if (btnFoodWheel) btnFoodWheel.textContent = toolLabels.foodWheel;
+            const btnNearbyFood = document.querySelector('.feature-pill-btn[onclick*="NearbyFood"] span:last-child');
+            if (btnNearbyFood) btnNearbyFood.textContent = toolLabels.nearbyFood;
             const btnPacking = document.querySelector('.feature-pill-btn[onclick*="PackingList"] span:last-child');
             if (btnPacking) btnPacking.textContent = toolLabels.packingList;
             const btnReplay = document.querySelector('.feature-pill-btn[onclick*="replay"] span:last-child');
