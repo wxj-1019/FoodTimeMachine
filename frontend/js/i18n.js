@@ -143,7 +143,33 @@ const i18n = {
         foodRankEmpty: '还没有美食打卡记录，去「附近觅食」探索并记录第一家吧',
         foodRankVisited: '打卡 {count} 次',
         foodRankHigh: '高分店 {count} 家',
-        foodRankBest: '当地最佳'
+        foodRankBest: '当地最佳',
+
+        // Share Links 只读分享
+        shareTitle: '只读分享',
+        shareCreateNew: '创建新分享',
+        shareScopeAll: '全部足迹',
+        shareScopeFood: '仅美食',
+        shareScopeTravel: '仅旅行',
+        shareHighOnly: '只看高分(⭐≥4)',
+        shareExpiryForever: '永久有效',
+        shareDays: '天',
+        sharePasswordPlaceholder: '访问密码（可选，≥4位）',
+        shareCreateBtn: '生成链接',
+        shareCreated: '分享链接已生成',
+        shareCopy: '复制链接',
+        shareCopied: '✅ 链接已复制',
+        shareCopyFailed: '复制失败，请手动选择复制',
+        sharePwNote: '已加密：好友需输入密码，图片访问同样受保护',
+        shareQrLoading: '二维码生成中',
+        shareQrOffline: '二维码需联网生成，可直接复制链接',
+        shareMyLinks: '我的分享',
+        shareLoading: '加载中...',
+        shareNoLinks: '还没有分享链接，创建一个发给好友吧',
+        shareUntil: '有效期至',
+        shareRevoke: '撤销',
+        shareRevoked: '已撤销该分享',
+        shareCreateFailed: '创建失败'
     },
     en: {
         // Header
@@ -285,7 +311,33 @@ const i18n = {
         foodRankEmpty: 'No food check-ins yet. Explore with Nearby Eats and log your first one!',
         foodRankVisited: '{count} visits',
         foodRankHigh: '{count} high-rated',
-        foodRankBest: 'Top pick'
+        foodRankBest: 'Top pick',
+
+        // Share Links
+        shareTitle: 'Read-only Share',
+        shareCreateNew: 'Create a Share',
+        shareScopeAll: 'All records',
+        shareScopeFood: 'Food only',
+        shareScopeTravel: 'Travel only',
+        shareHighOnly: 'High-rated only (⭐≥4)',
+        shareExpiryForever: 'Never expires',
+        shareDays: 'days',
+        sharePasswordPlaceholder: 'Password (optional, 4+ chars)',
+        shareCreateBtn: 'Create link',
+        shareCreated: 'Share link created',
+        shareCopy: 'Copy link',
+        shareCopied: '✅ Link copied',
+        shareCopyFailed: 'Copy failed, please copy manually',
+        sharePwNote: 'Protected: friends need the password, images too',
+        shareQrLoading: 'Generating QR',
+        shareQrOffline: 'QR needs network; copy the link instead',
+        shareMyLinks: 'My Shares',
+        shareLoading: 'Loading...',
+        shareNoLinks: 'No shares yet — create one and send it to a friend',
+        shareUntil: 'Valid until',
+        shareRevoke: 'Revoke',
+        shareRevoked: 'Share revoked',
+        shareCreateFailed: 'Create failed'
     }
 };
 

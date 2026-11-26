@@ -1,10 +1,11 @@
 // Service Worker for PWA
-const CACHE_NAME = 'footprint-v8';
+const CACHE_NAME = 'footprint-v9';
 const APP_SHELL = [
     './',
     './index.html',
     './settings.html',
     './guide.html',
+    './share.html',
     './manifest.json',
     './css/base.css',
     './css/components.css',
@@ -23,6 +24,7 @@ const APP_SHELL = [
     './js/coord-transform.js',
     './js/nearby-food.js',
     './js/food-rank.js',
+    './js/share-link.js',
     './js/couple-pair.js',
     './js/globe-conquest.js',
     './js/passport.js',

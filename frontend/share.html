@@ -1,0 +1,213 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="dark">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="robots" content="noindex">
+    <title>足迹分享 · 只读浏览</title>
+    <link rel="stylesheet" href="css/base.css">
+    <link rel="stylesheet" href="css/components.css">
+    <style>
+        body {
+            min-height: 100vh;
+            background: linear-gradient(160deg, #0B0E14 0%, #151A24 100%);
+            color: var(--text-pri, #E2E8F0);
+            font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', sans-serif;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            padding: 32px 16px 64px;
+        }
+        .share-wrap { width: 100%; max-width: 680px; }
+        .share-hero {
+            text-align: center;
+            margin-bottom: 28px;
+        }
+        .share-hero .logo {
+            font-size: 40px;
+            margin-bottom: 8px;
+        }
+        .share-hero h1 {
+            font-size: 22px;
+            font-weight: 800;
+            letter-spacing: 0.5px;
+        }
+        .share-hero p {
+            font-size: 13px;
+            color: var(--text-muted, #94A3B8);
+            margin-top: 6px;
+        }
+        .share-card {
+            background: rgba(21, 26, 36, 0.7);
+            border: 1px solid rgba(148, 163, 184, 0.15);
+            border-radius: 16px;
+            padding: 16px;
+            margin-bottom: 14px;
+            display: flex;
+            gap: 14px;
+        }
+        .share-card img.cover {
+            width: 84px;
+            height: 84px;
+            border-radius: 12px;
+            object-fit: cover;
+            flex-shrink: 0;
+            background: rgba(148,163,184,0.1);
+        }
+        .share-card .cover-fallback {
+            width: 84px; height: 84px; border-radius: 12px; flex-shrink: 0;
+            background: rgba(245, 158, 11, 0.12);
+            display: flex; align-items: center; justify-content: center; font-size: 32px;
+        }
+        .share-card .info { flex: 1; min-width: 0; }
+        .share-card .title { font-weight: 700; font-size: 15px; margin-bottom: 4px; }
+        .share-card .meta { font-size: 12px; color: var(--text-muted, #94A3B8); line-height: 1.7; }
+        .share-card .meta .amber { color: #F59E0B; font-weight: 700; }
+        .badge {
+            display: inline-block; font-size: 10px; font-weight: 700;
+            border-radius: 999px; padding: 2px 8px; margin-bottom: 6px;
+        }
+        .badge.food { background: rgba(245,158,11,0.15); color: #F59E0B; }
+        .badge.travel { background: rgba(59,130,246,0.15); color: #60A5FA; }
+        .badge.love { background: rgba(236,72,153,0.15); color: #F472B6; }
+        .pw-panel {
+            background: rgba(21,26,36,0.85);
+            border: 1px solid rgba(245,158,11,0.3);
+            border-radius: 16px;
+            padding: 28px 22px;
+            text-align: center;
+            max-width: 380px;
+            margin: 60px auto;
+        }
+        .pw-panel input {
+            width: 100%; padding: 12px 14px; border-radius: 10px;
+            border: 1px solid rgba(148,163,184,0.3);
+            background: rgba(11,14,20,0.6); color: #E2E8F0;
+            font-size: 14px; text-align: center; letter-spacing: 4px;
+            margin: 14px 0;
+            box-sizing: border-box;
+        }
+        .pw-panel button {
+            width: 100%; padding: 12px; border: none; border-radius: 10px;
+            background: linear-gradient(135deg, #F59E0B, #EF4444);
+            color: #fff; font-size: 14px; font-weight: 700; cursor: pointer;
+        }
+        .state-msg { text-align: center; color: var(--text-muted, #94A3B8); padding: 60px 0; font-size: 14px; }
+        .footer-note { text-align: center; font-size: 11px; color: rgba(148,163,184,0.5); margin-top: 40px; }
+    </style>
+</head>
+<body>
+    <div class="share-wrap">
+        <div class="share-hero">
+            <div class="logo">🧭</div>
+            <h1 id="page-title">足迹分享</h1>
+            <p id="page-subtitle">来自好友的精选足迹 · 只读浏览</p>
+        </div>
+        <div id="content"><div class="state-msg">⏳ 加载中...</div></div>
+        <div class="footer-note">由 足迹 Footprint 提供 · 无需登录，仅展示分享者选择的内容</div>
+    </div>
+
+    <script>
+        (function () {
+            const params = new URLSearchParams(location.search);
+            const token = params.get('token') || (location.hash || '').replace('#', '');
+            const content = document.getElementById('content');
+
+            if (!token) {
+                content.innerHTML = '<div class="state-msg">❌ 缺少分享令牌</div>';
+                return;
+            }
+
+            function esc(s) {
+                return String(s == null ? '' : s).replace(/[&<>"']/g,
+                    c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+            }
+
+            function render(data) {
+                const records = data.records || [];
+                const modeName = { food: '美食寻味', travel: '旅行探索', love: '专属回忆' };
+                document.getElementById('page-subtitle').textContent =
+                    `${data.owner_name || '好友'} 的${data.mode_filter && data.mode_filter !== 'all' ? modeName[data.mode_filter] || '' : ''}足迹 · 共 ${records.length} 条` + (data.high_score_only ? ' · 仅高分' : '');
+                if (!records.length) {
+                    content.innerHTML = '<div class="state-msg">📭 暂无可展示的足迹</div>';
+                    return;
+                }
+                content.innerHTML = records.map(r => {
+                    const badge = `<span class="badge ${esc(r.mode)}">${r.mode === 'food' ? '🍜 美食' : (r.mode === 'love' ? '💕 回忆' : '✈️ 旅行')}</span>`;
+                    const cover = (r.images && r.images[0])
+                        ? `<img class="cover" src="${esc(r.images[0])}" alt="" onerror="this.outerHTML='<div class=\\'cover-fallback\\'>🍽️</div>'">`
+                        : `<div class="cover-fallback">${r.mode === 'travel' ? '✈️' : '🍽️'}</div>`;
+                    const extraImgs = (r.images && r.images.length > 1) ? ` <span style="color:#94A3B8">📷 ${r.images.length}图</span>` : '';
+                    return `
+                        <div class="share-card">
+                            ${cover}
+                            <div class="info">
+                                ${badge}
+                                <div class="title">${esc(r.title)}</div>
+                                <div class="meta">
+                                    ${r.location ? `📍 ${esc(r.location)}<br>` : ''}
+                                    ${r.date ? `📅 ${esc(r.date)}` : ''}${extraImgs}
+                                    ${r.rating ? `<br><span class="amber">⭐ ${esc(r.rating)}${r.price ? ` · 人均¥${esc(r.price)}` : ''}</span>` : ''}
+                                </div>
+                            </div>
+                        </div>`;
+                }).join('');
+            }
+
+            function showPasswordPanel(msg) {
+                content.innerHTML = `
+                    <div class="pw-panel">
+                        <div style="font-size:28px">🔒</div>
+                        <div style="font-weight:700;margin-top:8px">此分享已加密</div>
+                        <div style="font-size:12px;color:#94A3B8;margin-top:4px">${esc(msg || '请输入分享密码')}</div>
+                        <input id="share-pw" type="password" placeholder="输入密码" maxlength="32">
+                        <button id="share-pw-btn">解锁浏览</button>
+                    </div>`;
+                document.getElementById('share-pw-btn').onclick = async () => {
+                    const pw = document.getElementById('share-pw').value;
+                    const btn = document.getElementById('share-pw-btn');
+                    btn.disabled = true; btn.textContent = '验证中...';
+                    try {
+                        const resp = await fetch(`/api/share/${encodeURIComponent(token)}`, {
+                            method: 'POST',
+                            headers: { 'Content-Type': 'application/json' },
+                            body: JSON.stringify({ password: pw })
+                        });
+                        if (resp.status === 200) {
+                            const data = await resp.json();
+                            // 密码追加到图片代理 URL，使带锁分享的图片可见
+                            data.records.forEach(r => {
+                                r.images = (r.images || []).map(u => u + '?pw=' + encodeURIComponent(pw));
+                            });
+                            render(data);
+                        } else if (resp.status === 401) {
+                            showPasswordPanel('密码错误，请重试');
+                        } else {
+                            content.innerHTML = '<div class="state-msg">❌ 分享不存在或已失效</div>';
+                        }
+                    } catch (e) {
+                        showPasswordPanel('网络异常，请重试');
+                    }
+                };
+            }
+
+            fetch(`/api/share/${encodeURIComponent(token)}`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: '{}'
+            }).then(async resp => {
+                if (resp.status === 200) {
+                    render(await resp.json());
+                } else if (resp.status === 401) {
+                    const data = await resp.json().catch(() => ({}));
+                    showPasswordPanel(data.need_password ? '请输入分享密码' : '');
+                } else {
+                    content.innerHTML = '<div class="state-msg">❌ 分享不存在或已失效</div>';
+                }
+            }).catch(() => {
+                content.innerHTML = '<div class="state-msg">❌ 网络异常，请稍后重试</div>';
+            });
+        })();
+    </script>
+</body>
+</html>

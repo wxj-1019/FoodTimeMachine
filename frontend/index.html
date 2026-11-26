@@ -67,6 +67,7 @@
     <script src="js/coord-transform.js"></script>
     <script src="js/nearby-food.js"></script>
     <script src="js/food-rank.js"></script>
+    <script src="js/share-link.js"></script>
     <script src="js/couple-pair.js"></script>
     <script src="js/globe-conquest.js"></script>
     <script src="js/passport.js"></script>
@@ -302,6 +303,7 @@
 
             <div class="section-header">
                 <div class="section-title" id="records-title">📸 最近足迹</div>
+                <button class="btn btn-ghost btn-sm" id="btn-open-share" onclick="ShareLinkModule.open()" title="生成只读分享链接给好友">🔗 分享</button>
                 <button class="btn btn-ghost btn-sm" id="btn-sort-distance" onclick="toggleDistanceSort()" title="按距离当前位置由近到远排序">📍 离我最近</button>
                 <button class="btn btn-ghost btn-sm" id="btn-clear-demo" style="display:none" onclick="clearDemoData()">🧹 清空示例数据</button>
                 <button class="btn btn-ghost btn-sm" onclick="handleFeature('timeline')" id="btn-all-records">查看全部 →</button>
