@@ -3,10 +3,10 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
-    <title>足迹 - 记录你的美好生活</title>
-    
+    <title>食光机 - 记录你的美食与旅行</title>
+
     <!-- PWA Meta Tags -->
-    <meta name="application-name" content="足迹">
+    <meta name="application-name" content="食光机">
     <meta name="apple-mobile-web-app-capable" content="yes">
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
     <meta name="apple-mobile-web-app-title" content="足迹">
@@ -87,7 +87,7 @@
         <header class="header glass">
             <div class="logo" onclick="location.reload()">
                 <div class="logo-icon-svg" id="logo-icon" data-icon="brand-logo" data-logo-size="34"></div>
-                <div class="logo-text">足迹</div>
+                <div class="logo-text">食光机</div>
                 <div class="couple-space-badge" id="couple-space-badge" style="display:none" title="双人情侣空间协同中">
                     <span class="couple-dot"></span>
                     <span id="couple-partner-badge">双人空间</span>
@@ -745,7 +745,7 @@
         // ========== Config ==========
         const MODE_TEXT = {
             zh: {
-                travel: { badge:'记录旅行的每一刻', title:'用<span class="hero-gradient">足迹</span>记录<br>你的旅行', desc:'记录每一次旅行，探索世界的美好', recordsTitle:'📸 我的旅行', emptyIcon:'✈️', emptyTitle:'还没有旅行记录', emptyDesc:'点击添加开始记录你的旅行', modalTitle:'添加旅行记录', labelTitle:'✏️ 旅行标题', titlePlaceholder:'给这次旅行起个名字', labelLocation:'📍 旅行地点', locationPlaceholder:'搜索旅行地点', stat1:'✈️ 旅行', stat2:'📍 地点', stat3:'📸 照片', featuresTitle:'✨ 旅行功能' },
+                travel: { badge:'记录旅行的每一刻', title:'用<span class="hero-gradient">食光机</span>记录<br>你的旅行', desc:'记录每一次旅行，探索世界的美好', recordsTitle:'📸 我的旅行', emptyIcon:'✈️', emptyTitle:'还没有旅行记录', emptyDesc:'点击添加开始记录你的旅行', modalTitle:'添加旅行记录', labelTitle:'✏️ 旅行标题', titlePlaceholder:'给这次旅行起个名字', labelLocation:'📍 旅行地点', locationPlaceholder:'搜索旅行地点', stat1:'✈️ 旅行', stat2:'📍 地点', stat3:'📸 照片', featuresTitle:'✨ 旅行功能' },
                 food: { badge:'发现美食的每一刻', title:'用<span class="hero-gradient">味蕾</span>记录<br>你的美食', desc:'发现美食，留下味蕾记忆', recordsTitle:'🍽️ 我的美食', emptyIcon:'🍜', emptyTitle:'还没有美食记录', emptyDesc:'点击添加开始记录美食', modalTitle:'添加美食记录', labelTitle:'✏️ 美食名称', titlePlaceholder:'给这道美食起个名字', labelLocation:'📍 餐厅地址', locationPlaceholder:'搜索餐厅地址', stat1:'🍜 美食', stat2:'🍽️ 餐厅', stat3:'📸 照片', featuresTitle:'✨ 美食功能' },
                 love: { badge:'记录甜蜜的每一刻', title:'用<span class="hero-gradient">爱</span>记录<br>你们的故事', desc:'记录甜蜜时光，珍藏美好回忆', recordsTitle:'💕 我们的回忆', emptyIcon:'💕', emptyTitle:'还没有甜蜜记录', emptyDesc:'点击添加开始记录故事', modalTitle:'添加甜蜜记录', labelTitle:'✏️ 回忆标题', titlePlaceholder:'给这段回忆起个名字', labelLocation:'📍 约会地点', locationPlaceholder:'搜索约会地点', stat1:'💕 回忆', stat2:'📍 地点', stat3:'📸 照片', featuresTitle:'✨ 情侣功能' }
             },
@@ -773,7 +773,7 @@
         }
 
         const MODES = {
-            travel: { icon:'✈️', badge:'记录旅行的每一刻', title:'用<span class="hero-gradient">足迹</span>记录<br>你的旅行', desc:'记录每一次旅行，探索世界的美好', recordsTitle:'📸 我的旅行', emptyIcon:'✈️', emptyTitle:'还没有旅行记录', emptyDesc:'点击添加开始记录你的旅行', modalTitle:'添加旅行记录', labelTitle:'✏️ 旅行标题', titlePlaceholder:'给这次旅行起个名字', labelLocation:'📍 旅行地点', locationPlaceholder:'搜索旅行地点', stat1:'✈️ 旅行', stat2:'📍 地点', stat3:'📸 照片', featuresTitle:'✨ 旅行功能',
+            travel: { icon:'✈️', badge:'记录旅行的每一刻', title:'用<span class="hero-gradient">食光机</span>记录<br>你的旅行', desc:'记录每一次旅行，探索世界的美好', recordsTitle:'📸 我的旅行', emptyIcon:'✈️', emptyTitle:'还没有旅行记录', emptyDesc:'点击添加开始记录你的旅行', modalTitle:'添加旅行记录', labelTitle:'✏️ 旅行标题', titlePlaceholder:'给这次旅行起个名字', labelLocation:'📍 旅行地点', locationPlaceholder:'搜索旅行地点', stat1:'✈️ 旅行', stat2:'📍 地点', stat3:'📸 照片', featuresTitle:'✨ 旅行功能',
                 features:[ 
                     {icon:'🗺️',name:'足迹地图',action:'map',highlight:true}, 
                     {icon:'🛤️',name:'轨迹回放',action:'replay',highlight:true}, 
@@ -801,7 +801,7 @@
                     {icon:'📊',name:'恋爱统计',action:'stats'}, 
                     {icon:'⏰',name:'在一起',action:'days'},
                 ] },
-            all: { icon:'🌟', badge:'记录生活的每一步', title:'用<span class="hero-gradient">足迹</span>记录<br>你的生活', desc:'旅行与美食，探索世界的美好', recordsTitle:'📸 全部足迹', emptyIcon:'🌟', emptyTitle:'还没有足迹记录', emptyDesc:'点击添加开始记录你的足迹', modalTitle:'添加足迹记录', labelTitle:'✏️ 标题', titlePlaceholder:'起个名字', labelLocation:'📍 地点', locationPlaceholder:'搜索地点', stat1:'🌟 足迹', stat2:'📍 地点', stat3:'📸 照片', featuresTitle:'✨ 足迹功能' }
+            all: { icon:'🌟', badge:'记录生活的每一步', title:'用<span class="hero-gradient">食光机</span>记录<br>你的生活', desc:'旅行与美食，探索世界的美好', recordsTitle:'📸 全部足迹', emptyIcon:'🌟', emptyTitle:'还没有足迹记录', emptyDesc:'点击添加开始记录你的足迹', modalTitle:'添加足迹记录', labelTitle:'✏️ 标题', titlePlaceholder:'起个名字', labelLocation:'📍 地点', locationPlaceholder:'搜索地点', stat1:'🌟 足迹', stat2:'📍 地点', stat3:'📸 照片', featuresTitle:'✨ 足迹功能' }
         };
 
         const GUIDE = [
@@ -1587,7 +1587,8 @@
 
         // ========== Theme ==========
         function loadTheme() {
-            const t = localStorage.getItem('theme') || 'dark';
+            // 统一使用 footprint_theme key（与 ui.js 一致），兼容读取旧 theme key
+            const t = localStorage.getItem('footprint_theme') || localStorage.getItem('theme') || 'dark';
             document.documentElement.setAttribute('data-theme', t);
             document.getElementById('theme-btn').textContent = t === 'dark' ? '🌙' : '☀️';
         }
@@ -1595,7 +1596,8 @@
             const c = document.documentElement.getAttribute('data-theme');
             const n = c === 'dark' ? 'light' : 'dark';
             document.documentElement.setAttribute('data-theme', n);
-            localStorage.setItem('theme', n);
+            localStorage.setItem('footprint_theme', n);
+            localStorage.removeItem('theme');  // 清理旧 key，彻底统一
             document.getElementById('theme-btn').textContent = n === 'dark' ? '🌙' : '☀️';
             toast(n === 'dark' ? '🌙 深色模式' : '☀️ 浅色模式');
         }

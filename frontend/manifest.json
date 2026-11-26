@@ -1,7 +1,7 @@
 {
-    "name": "足迹 - 记录你的美好生活",
-    "short_name": "足迹",
-    "description": "记录你的美好生活，旅行足迹、美食打卡、情侣日记",
+    "name": "食光机 - 记录你的美食与旅行",
+    "short_name": "食光机",
+    "description": "发现附近美味，记录美食与旅行的每一刻食光",
     "start_url": "./",
     "display": "standalone",
     "background_color": "#0F0F14",

@@ -1,5 +1,5 @@
 // Service Worker for PWA
-const CACHE_NAME = 'footprint-v9';
+const CACHE_NAME = 'footprint-v10';
 const APP_SHELL = [
     './',
     './index.html',

@@ -134,6 +134,12 @@ class RecordStore:
         raise NotImplementedError
 
 
+def _env_admin_usernames() -> set:
+    """环境变量 ADMIN_USERNAMES 指定的管理员用户名集合（逗号分隔）。"""
+    raw = os.environ.get('ADMIN_USERNAMES', '')
+    return {n.strip() for n in raw.split(',') if n.strip()}
+
+
 def _atomic_json_write(filepath: str, data: Any):
     """安全原子化写入 JSON 文件（写入临时文件 -> fsync 刷盘 -> 平台级原子重命名），避免进程意外退出导致文件损坏。"""
     dirname = os.path.dirname(filepath)
@@ -320,14 +326,17 @@ class JsonRecordStore(RecordStore):
     # ---- Users ----
     def create_user(self, user_id: str, username: str, password_hash: str, expires_at: str = None) -> dict:
         created_at = datetime.now().isoformat()
+        users = self._load_users()
+        # 首个注册用户或 ADMIN_USERNAMES 指定用户名为管理员
+        is_admin = 1 if (not users or username in _env_admin_usernames()) else 0
         user = {
             'id': user_id,
             'username': username,
             'password_hash': password_hash,
             'created_at': created_at,
             'expires_at': expires_at,
+            'is_admin': is_admin,
         }
-        users = self._load_users()
         if not users:
             self.claim_orphan_data(user_id)
         users.append(user)
@@ -791,6 +800,7 @@ class SQLiteRecordStore(RecordStore):
             self._ensure_column(conn, 'users', 'expires_at', "expires_at TEXT")
             self._ensure_column(conn, 'users', 'partner_id', "partner_id TEXT DEFAULT ''")
             self._ensure_column(conn, 'users', 'couple_space_id', "couple_space_id TEXT DEFAULT ''")
+            self._ensure_column(conn, 'users', 'is_admin', "is_admin INTEGER DEFAULT 0")
             self._ensure_column(conn, 'expenses', 'owner_id', "owner_id TEXT DEFAULT ''")
 
     def _init_features_table(self):
@@ -1081,14 +1091,17 @@ class SQLiteRecordStore(RecordStore):
         with self._connect() as conn:
             # 第一个注册用户自动认领旧版本遗留的无主数据
             count = conn.execute("SELECT COUNT(*) FROM users").fetchone()[0]
+            # 首个注册用户或 ADMIN_USERNAMES 指定用户名为管理员
+            is_admin = 1 if (count == 0 or username in _env_admin_usernames()) else 0
             conn.execute("""
-                INSERT INTO users (id, username, password_hash, expires_at, created_at)
-                VALUES (?, ?, ?, ?, ?)
-            """, (user_id, username, password_hash, expires_at, created_at))
+                INSERT INTO users (id, username, password_hash, expires_at, created_at, is_admin)
+                VALUES (?, ?, ?, ?, ?, ?)
+            """, (user_id, username, password_hash, expires_at, created_at, is_admin))
             if count == 0:
                 conn.execute("UPDATE records SET owner_id = ? WHERE owner_id = '' OR owner_id IS NULL", (user_id,))
                 conn.execute("UPDATE expenses SET owner_id = ? WHERE owner_id = '' OR owner_id IS NULL", (user_id,))
-        return {'id': user_id, 'username': username, 'password_hash': password_hash, 'expires_at': expires_at, 'created_at': created_at}
+        return {'id': user_id, 'username': username, 'password_hash': password_hash,
+                'expires_at': expires_at, 'created_at': created_at, 'is_admin': is_admin}
 
     def get_user_by_username(self, username: str) -> Optional[dict]:
         with self._connect() as conn:

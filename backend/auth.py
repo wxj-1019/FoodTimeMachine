@@ -214,3 +214,38 @@ def optional_auth(f):
         g.current_user = get_current_user()
         return f(*args, **kwargs)
     return decorated
+
+
+def user_is_admin(user: dict) -> bool:
+    """判定用户是否管理员：is_admin 标记或 ADMIN_USERNAMES 环境变量指定。"""
+    if not user:
+        return False
+    username = user.get('username', '')
+    env_admins = {n.strip() for n in os.environ.get('ADMIN_USERNAMES', '').split(',') if n.strip()}
+    if username in env_admins:
+        return True
+    # 延迟导入避免循环依赖；依据库中记录的 is_admin 标记
+    try:
+        from backend.helpers import get_record_store
+        store_user = get_record_store().get_user_by_id(user.get('user_id'))
+        return bool(store_user and (store_user.get('is_admin') or store_user.get('role') == 'admin'))
+    except Exception:
+        return False
+
+
+def require_admin(f):
+    """
+    装饰器：要求当前用户为管理员（首个注册用户或 ADMIN_USERNAMES 指定）。
+    验证通过后将用户信息写入 flask.g.current_user。
+    非管理员返回 403。
+    """
+    @functools.wraps(f)
+    def decorated(*args, **kwargs):
+        user = get_current_user()
+        if not user:
+            return jsonify({'error': '未认证，请先登录', 'code': 401}), 401
+        if not user_is_admin(user):
+            return jsonify({'error': '需要管理员权限', 'code': 403}), 403
+        g.current_user = user
+        return f(*args, **kwargs)
+    return decorated

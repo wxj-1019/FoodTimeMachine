@@ -130,3 +130,57 @@ class TestAdminEndpoints:
         assert len(data['records']) >= 1
         assert 'features' in data
         assert 'export_time' in data
+
+
+# ────────────────── RBAC 管理员权限 ──────────────────
+
+class TestAdminRBAC:
+    """管理员角色隔离：非管理员访问 /api/admin/* 应被 403 拒绝"""
+
+    def test_first_user_is_admin(self, client):
+        """首个注册用户自动成为管理员"""
+        resp = client.post('/api/auth/register',
+                           data=json.dumps({'username': 'first_admin', 'password': 'testpass123'}),
+                           content_type='application/json')
+        assert resp.status_code == 201
+        assert json.loads(resp.data)['user']['is_admin'] is True
+
+    def test_second_user_is_not_admin(self, client, auth_header):
+        """第二个注册用户不是管理员，登录响应应体现"""
+        resp = client.post('/api/auth/register',
+                           data=json.dumps({'username': 'plain_jane', 'password': 'testpass123'}),
+                           content_type='application/json')
+        assert resp.status_code == 201
+        assert json.loads(resp.data)['user']['is_admin'] is False
+
+    def test_non_admin_gets_403(self, client):
+        """非管理员访问管理接口被拒"""
+        # 第一个是管理员（不使用），注册第二个普通用户
+        client.post('/api/auth/register',
+                    data=json.dumps({'username': 'admin_root', 'password': 'testpass123'}),
+                    content_type='application/json')
+        resp = client.post('/api/auth/login',
+                           data=json.dumps({'username': 'plain_bob', 'password': 'testpass123'}),
+                           content_type='application/json')
+        # plain_bob 尚未注册，先注册
+        resp = client.post('/api/auth/register',
+                           data=json.dumps({'username': 'plain_bob', 'password': 'testpass123'}),
+                           content_type='application/json')
+        token = json.loads(resp.data)['token']
+        headers = {'Authorization': f'Bearer {token}'}
+        assert client.get('/api/admin/overview', headers=headers).status_code == 403
+        assert client.get('/api/admin/backup/full', headers=headers).status_code == 403
+        assert client.get('/api/admin/db/status', headers=headers).status_code == 403
+
+    def test_admin_username_env_promotes(self, client, monkeypatch):
+        """ADMIN_USERNAMES 环境变量可提权后续用户"""
+        client.post('/api/auth/register',
+                    data=json.dumps({'username': 'founder', 'password': 'testpass123'}),
+                    content_type='application/json')
+        monkeypatch.setenv('ADMIN_USERNAMES', 'super_grace')
+        resp = client.post('/api/auth/register',
+                           data=json.dumps({'username': 'super_grace', 'password': 'testpass123'}),
+                           content_type='application/json')
+        token = json.loads(resp.data)['token']
+        headers = {'Authorization': f'Bearer {token}'}
+        assert client.get('/api/admin/overview', headers=headers).status_code == 200

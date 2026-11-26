@@ -46,7 +46,7 @@ def register():
     return jsonify({
         'message': '注册成功',
         'token': token,
-        'user': {'id': user_id, 'username': username}
+        'user': {'id': user_id, 'username': username, 'is_admin': bool(user.get('is_admin'))}
     }), 201
 
 
@@ -72,7 +72,7 @@ def login():
     token = generate_token(user['id'], username)
     return jsonify({
         'token': token,
-        'user': {'id': user['id'], 'username': username}
+        'user': {'id': user['id'], 'username': username, 'is_admin': bool(user.get('is_admin'))}
     })
 
 

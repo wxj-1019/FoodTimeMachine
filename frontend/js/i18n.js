@@ -11,7 +11,7 @@ const i18n = {
         
         // Hero
         badge: '记录旅行的每一刻',
-        title: '用<span class="hero-gradient">足迹</span>记录<br>你的旅行',
+        title: '用<span class="hero-gradient">食光机</span>记录<br>你的旅行',
         subtitle: '记录每一次旅行，探索世界的美好',
         startBtn: '开始记录',
         viewBtn: '查看记录',
@@ -179,7 +179,7 @@ const i18n = {
         
         // Hero
         badge: 'Record every moment of travel',
-        title: 'Record your journey with<br><span class="hero-gradient">Footprint</span>',
+        title: 'Record your journey with<br><span class="hero-gradient">FoodTimeMachine</span>',
         subtitle: 'Record every trip, explore the beauty of the world',
         startBtn: 'Start Recording',
         viewBtn: 'View Records',

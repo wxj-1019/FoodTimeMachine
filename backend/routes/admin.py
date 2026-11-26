@@ -9,7 +9,7 @@ import io
 import zipfile
 from flask import Blueprint, request, jsonify, g, send_file
 
-from backend.auth import login_required
+from backend.auth import require_admin
 from backend.helpers import (
     get_record_store, get_storage_provider, get_runtime_config,
     save_runtime_config, redact_config, UPLOAD_FOLDER
@@ -20,7 +20,7 @@ admin_bp = Blueprint('admin', __name__)
 
 
 @admin_bp.route('/api/admin/overview', methods=['GET'])
-@login_required
+@require_admin
 def admin_overview():
     """获取管理后台概览统计数据"""
     store = get_record_store()
@@ -89,7 +89,7 @@ def admin_overview():
 
 
 @admin_bp.route('/api/admin/layout', methods=['GET', 'POST'])
-@login_required
+@require_admin
 def admin_layout():
     """获取或保存前台页面排版配置"""
     config = get_runtime_config()
@@ -109,7 +109,7 @@ def admin_layout():
 
 
 @admin_bp.route('/api/admin/db/status', methods=['GET'])
-@login_required
+@require_admin
 def admin_db_status():
     """检测当前数据库引擎运行状态"""
     store = get_record_store()
@@ -157,7 +157,7 @@ def admin_db_status():
 
 
 @admin_bp.route('/api/admin/db/test', methods=['POST'])
-@login_required
+@require_admin
 def admin_db_test():
     """测试指定的数据库连接串 (PostgreSQL / Supabase)"""
     data = request.get_json() or {}
@@ -197,7 +197,7 @@ def admin_db_test():
 
 
 @admin_bp.route('/api/admin/storage/status', methods=['GET'])
-@login_required
+@require_admin
 def admin_storage_status():
     """获取当前对象存储/图床状态"""
     provider = get_storage_provider()
@@ -225,7 +225,7 @@ def admin_storage_status():
 
 
 @admin_bp.route('/api/admin/storage/test', methods=['POST'])
-@login_required
+@require_admin
 def admin_storage_test():
     """测试指定图床/对象存储联通性"""
     data = request.get_json() or {}
@@ -284,7 +284,7 @@ def admin_storage_test():
 
 
 @admin_bp.route('/api/admin/backup', methods=['GET'])
-@login_required
+@require_admin
 def admin_backup_snapshot():
     """下载用户全量数据快照 (记录 + 特征 + 配置)"""
     store = get_record_store()
@@ -307,7 +307,7 @@ def admin_backup_snapshot():
 
 
 @admin_bp.route('/api/admin/backup/full', methods=['GET'])
-@login_required
+@require_admin
 def admin_backup_full():
     """下载全量灾备 ZIP 压缩包 (包含 Manifest + Records + Features + 本地图片实体)"""
     store = get_record_store()
@@ -366,7 +366,7 @@ def admin_backup_full():
 
 
 @admin_bp.route('/api/admin/restore/full', methods=['POST'])
-@login_required
+@require_admin
 def admin_restore_full():
     """从全量灾备 ZIP 压缩包还原记录、特征与本地媒体文件"""
     if 'file' not in request.files:
