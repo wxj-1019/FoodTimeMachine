@@ -1,11 +1,9 @@
 <!DOCTYPE html>
-<html lang="zh-CN">
+<html lang="zh-CN" data-theme="light">
 <head>
     <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
     <title>使用指南 - 食光机</title>
-    <link rel="preconnect" href="https://fonts.googleapis.com">
-    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&family=Noto+Sans+SC:wght@300;400;500;600;700&display=swap" rel="stylesheet">
     <style>
         :root {
             --primary: #FF2442;
@@ -518,6 +516,9 @@
             }
         }
     </style>
+    <link rel="stylesheet" href="css/base.css">
+    <link rel="stylesheet" href="css/design-system.css">
+    <link rel="stylesheet" href="css/guide.css">
 </head>
 <body>
     <!-- Header -->
@@ -525,14 +526,14 @@
         <div class="header-inner">
             <a href="index.html" class="logo">
                 <div class="logo-icon">📍</div>
-                <div class="logo-text">足<span>迹</span></div>
+                <div class="logo-text">食光<span>机</span></div>
             </a>
-            <a href="index.html" class="close-btn">✕</a>
+            <a href="index.html" class="close-btn" aria-label="关闭指南">✕</a>
         </div>
     </header>
 
     <!-- Progress Bar -->
-    <div class="progress-bar">
+    <div class="progress-bar" role="progressbar" aria-label="指南进度" aria-valuemin="1" aria-valuemax="7" aria-valuenow="1">
         <div class="progress-fill" id="progress-fill"></div>
     </div>
 
@@ -543,7 +544,7 @@
             <div class="slide">
                 <div class="slide-content">
                     <div class="slide-icon slide-icon-1">📍</div>
-                    <h1 class="slide-title">欢迎使用足迹</h1>
+                    <h1 class="slide-title">欢迎来到食光机</h1>
                     <p class="slide-subtitle">记录你的美好生活，让每一刻都值得珍藏</p>
                     
                     <div class="guide-card">
@@ -929,8 +930,10 @@
         function createDots() {
             const indicator = document.getElementById('page-indicator');
             for (let i = 0; i < totalSlides; i++) {
-                const dot = document.createElement('div');
+                const dot = document.createElement('button');
+                dot.type = 'button';
                 dot.className = 'page-dot';
+                dot.setAttribute('aria-label', `第 ${i + 1} 步`);
                 dot.addEventListener('click', () => goToSlide(i));
                 indicator.appendChild(dot);
             }
@@ -945,10 +948,15 @@
             // 更新进度条
             const progress = ((currentSlide + 1) / totalSlides) * 100;
             document.getElementById('progress-fill').style.width = `${progress}%`;
+            document.querySelector('.progress-bar').setAttribute('aria-valuenow', String(currentSlide + 1));
+            document.querySelectorAll('.slide').forEach((slide, index) => slide.setAttribute('aria-hidden', String(index !== currentSlide)));
 
             // 更新指示点
             document.querySelectorAll('.page-dot').forEach((dot, i) => {
-                dot.classList.toggle('active', i === currentSlide);
+                const active = i === currentSlide;
+                dot.classList.toggle('active', active);
+                if (active) dot.setAttribute('aria-current', 'step');
+                else dot.removeAttribute('aria-current');
             });
 
             // 更新按钮状态
@@ -986,9 +994,9 @@
 
             // 键盘事件
             document.addEventListener('keydown', (e) => {
-                if (e.key === 'ArrowRight' || e.key === 'ArrowDown') {
+                if (e.key === 'ArrowRight') {
                     nextSlide();
-                } else if (e.key === 'ArrowLeft' || e.key === 'ArrowUp') {
+                } else if (e.key === 'ArrowLeft') {
                     prevSlide();
                 }
             });

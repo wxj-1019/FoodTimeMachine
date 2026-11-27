@@ -13,7 +13,7 @@
         overlay.id = 'app-dialog-overlay';
         overlay.className = 'app-dialog-overlay';
         overlay.innerHTML = `
-            <div class="app-dialog-box" id="app-dialog-box" role="dialog" aria-modal="true">
+            <div class="app-dialog-box" id="app-dialog-box" role="dialog" aria-modal="true" aria-labelledby="app-dialog-title">
                 <div class="app-dialog-header">
                     <div class="app-dialog-icon" id="app-dialog-icon">💬</div>
                     <div class="app-dialog-title" id="app-dialog-title">提示</div>
@@ -231,7 +231,8 @@
                 cancelBtn.textContent = cancelText;
 
                 function cleanup() {
-                    overlay.classList.remove('active');
+                    if (window.AppMotion) AppMotion.setDialogState(overlay, false);
+                    else overlay.classList.remove('active');
                     confirmBtn.onclick = null;
                     cancelBtn.onclick = null;
                     closeBtn.onclick = null;
@@ -251,8 +252,8 @@
                 }
 
                 function onKeyDown(e) {
-                    if (e.key === 'Escape') handleCancel();
-                    if (e.key === 'Enter') handleConfirm();
+                    if (overlay.inert) return;
+                    if (e.key === 'Escape' && !window.AppMotion) handleCancel();
                 }
 
                 confirmBtn.onclick = handleConfirm;
@@ -260,8 +261,13 @@
                 closeBtn.onclick = handleCancel;
                 document.addEventListener('keydown', onKeyDown);
 
-                overlay.classList.add('active');
-                confirmBtn.focus();
+                const initialFocus = danger ? cancelBtn : confirmBtn;
+                if (window.AppMotion) {
+                    AppMotion.setDialogState(overlay, true, { dismiss: handleCancel, focus: initialFocus });
+                } else {
+                    overlay.classList.add('active');
+                    initialFocus.focus();
+                }
             });
         },
 
@@ -315,7 +321,8 @@
                 cancelBtn.textContent = cancelText;
 
                 function cleanup() {
-                    overlay.classList.remove('active');
+                    if (window.AppMotion) AppMotion.setDialogState(overlay, false);
+                    else overlay.classList.remove('active');
                     confirmBtn.onclick = null;
                     cancelBtn.onclick = null;
                     closeBtn.onclick = null;
@@ -336,8 +343,9 @@
                 }
 
                 function onKeyDown(e) {
-                    if (e.key === 'Escape') handleCancel();
-                    if (e.key === 'Enter') handleConfirm();
+                    if (overlay.inert) return;
+                    if (e.key === 'Escape' && !window.AppMotion) handleCancel();
+                    if (e.key === 'Enter' && e.target === input) handleConfirm();
                 }
 
                 confirmBtn.onclick = handleConfirm;
@@ -345,11 +353,13 @@
                 closeBtn.onclick = handleCancel;
                 document.addEventListener('keydown', onKeyDown);
 
-                overlay.classList.add('active');
-                setTimeout(() => {
+                if (window.AppMotion) {
+                    AppMotion.setDialogState(overlay, true, { dismiss: handleCancel, focus: input, selectText: true });
+                } else {
+                    overlay.classList.add('active');
                     input.focus();
-                    if (input.select) input.select();
-                }, 50);
+                    input.select();
+                }
             });
         }
     };

@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="zh-CN" data-theme="dark" data-mode="travel">
+<html lang="zh-CN" data-theme="light" data-mode="food">
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
@@ -9,9 +9,9 @@
     <meta name="application-name" content="食光机">
     <meta name="apple-mobile-web-app-capable" content="yes">
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
-    <meta name="apple-mobile-web-app-title" content="足迹">
+    <meta name="apple-mobile-web-app-title" content="食光机">
     <meta name="description" content="记录你的美好生活 · 聚焦旅行探索与美食寻味的高颜值生活方式足迹记录平台。内置 1/4/9 宫格多图排版、3D 点亮地球、通关护照与真实双人情侣空间。">
-    <meta name="theme-color" content="#0F0F14">
+    <meta name="theme-color" content="#F5F3ED">
     <meta name="mobile-web-app-capable" content="yes">
     <meta name="format-detection" content="telephone=no">
     
@@ -35,22 +35,18 @@
     <!-- Apple Touch Icon -->
     <link rel="apple-touch-icon" href="icons/icon-192.svg">
     
-    <!-- Fonts -->
-    <link rel="preconnect" href="https://fonts.googleapis.com">
-    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800&display=swap" rel="stylesheet">
-    
-    <!-- tsParticles -->
-    <script src="https://cdn.jsdelivr.net/npm/tsparticles@2/tsparticles.bundle.min.js"></script>
-    <!-- Leaflet & MarkerCluster CSS -->
+    <!-- Map vendor styles -->
     <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
     <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/leaflet.markercluster@1.5.3/dist/MarkerCluster.css">
     <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/leaflet.markercluster@1.5.3/dist/MarkerCluster.Default.css">
 
-    <!-- Modular CSS Stylesheets -->
+    <!-- 暖光食间 design system -->
     <link rel="stylesheet" href="css/base.css">
     <link rel="stylesheet" href="css/components.css">
     <link rel="stylesheet" href="css/map.css">
     <link rel="stylesheet" href="css/couple.css">
+    <link rel="stylesheet" href="css/design-system.css">
+    <link rel="stylesheet" href="css/home.css">
 
     <!-- Leaflet, MarkerCluster & Confetti Vendor Scripts (Globe.gl 已改造为按需懒加载) -->
     <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
@@ -75,6 +71,7 @@
     <script src="js/packing-list.js"></script>
     <script src="js/love-capsule.js"></script>
     <script src="js/icons.js"></script>
+    <script src="js/motion.js"></script>
 </head>
 <body>
     <div class="dynamic-bg">
@@ -105,17 +102,17 @@
                 </div>
                 <div id="user-section" style="display:none">
                     <div class="user-menu">
-                        <button class="btn btn-ghost user-btn" onclick="toggleUserMenu()" id="user-btn">
+                        <button class="btn btn-ghost user-btn" onclick="toggleUserMenu()" id="user-btn" aria-controls="user-dropdown" aria-expanded="false">
                             <span class="user-avatar" data-icon="user"></span>
                             <span id="user-name">用户</span>
                             <span class="user-arrow">▾</span>
                         </button>
-                        <div class="user-dropdown" id="user-dropdown" style="display:none">
-                            <div class="user-dropdown-item" onclick="location.href='admin.html'"><span data-icon="layout-grid"></span> 网页管理后台</div>
-                            <div class="user-dropdown-item" onclick="location.href='admin.html?tab=settings'"><span data-icon="settings"></span> 偏好与系统设置</div>
-                            <div class="user-dropdown-item" onclick="handleFeature('export')"><span data-icon="package"></span> 导出数据</div>
+                        <div class="user-dropdown" id="user-dropdown" inert>
+                            <button type="button" class="user-dropdown-item" onclick="location.href='admin.html'"><span data-icon="layout-grid"></span> 网页管理后台</button>
+                            <button type="button" class="user-dropdown-item" onclick="location.href='admin.html?tab=settings'"><span data-icon="settings"></span> 偏好与系统设置</button>
+                            <button type="button" class="user-dropdown-item" onclick="setUserMenu(false);handleFeature('export')"><span data-icon="package"></span> 导出数据</button>
                             <div class="user-dropdown-divider"></div>
-                            <div class="user-dropdown-item user-dropdown-logout" onclick="logout()"><span data-icon="key"></span> 退出登录</div>
+                            <button type="button" class="user-dropdown-item user-dropdown-logout" onclick="logout()"><span data-icon="key"></span> 退出登录</button>
                         </div>
                     </div>
                 </div>
@@ -124,14 +121,34 @@
 
         <div class="mode-bar" id="mode-switcher-bar">
             <div class="mode-switcher" id="mode-switcher" aria-label="足迹分类筛选">
-                <button class="mode-pill active" data-filter="all" onclick="setFootprintFilter('all')"><span data-icon="layers"></span><span>全部足迹</span></button>
-                <button class="mode-pill" data-filter="travel" onclick="setFootprintFilter('travel')"><span data-icon="compass"></span><span>旅行探索</span></button>
-                <button class="mode-pill" data-filter="food" onclick="setFootprintFilter('food')"><span data-icon="utensils"></span><span>美食寻味</span></button>
-                <button class="mode-pill" data-filter="love" id="couple-filter-pill" style="display:none" onclick="setFootprintFilter('love')"><span data-icon="heart"></span><span>专属回忆</span></button>
+                <button class="mode-pill active" data-filter="all" onclick="setFootprintFilter('all', true)"><span data-icon="layers"></span><span>全部足迹</span></button>
+                <button class="mode-pill" data-filter="travel" onclick="setFootprintFilter('travel', true)"><span data-icon="compass"></span><span>旅行探索</span></button>
+                <button class="mode-pill" data-filter="food" onclick="setFootprintFilter('food', true)"><span data-icon="utensils"></span><span>美食寻味</span></button>
+                <button class="mode-pill" data-filter="love" id="couple-filter-pill" style="display:none" onclick="setFootprintFilter('love', true)"><span data-icon="heart"></span><span>专属回忆</span></button>
             </div>
         </div>
 
-        <section class="map-section" id="main-map-section">
+        <section class="home-hero motion-reveal" id="home-hero" aria-labelledby="hero-title">
+            <div class="hero-copy">
+                <span class="eyebrow" id="hero-eyebrow">FOOD TIME MACHINE · 私人食光志</span>
+                <h1 class="display-title" id="hero-title">每一餐，<br><em>都是时光坐标。</em></h1>
+                <p id="hero-desc">收藏沿途的风景与烟火，让照片、味道和地点在时间里彼此相连。不必赶路，回味本身就是一场旅行。</p>
+                <div class="hero-actions">
+                    <button type="button" class="btn btn-primary" onclick="openModal('add')">
+                        <span data-icon="camera"></span><span id="hero-add-label">记录这一刻</span>
+                    </button>
+                    <button type="button" class="btn btn-ghost" onclick="NearbyFood.open()">
+                        <span data-icon="map-pin"></span><span id="hero-nearby-label">附近觅食</span>
+                    </button>
+                </div>
+                <div class="hero-footnote" id="hero-footnote">本地与云端双模式，回忆始终属于你</div>
+            </div>
+            <div class="hero-memory" aria-label="最新食光">
+                <div class="hero-spotlight" id="hero-spotlight" aria-live="polite"></div>
+            </div>
+        </section>
+
+        <section class="map-section motion-reveal" id="main-map-section">
             <div class="map-header-bar">
                 <div class="map-title-tag">
                     <span data-icon="map"></span>
@@ -185,75 +202,39 @@
             <!-- Curated Lifestyle & Explorer Hub (Zero Ugly Scrollbar) -->
             <div class="explorer-hub" style="margin-bottom: 24px;">
                 <!-- 4 核心大展馆 -->
-                <div class="hub-hero-grid" style="display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 10px; margin-bottom: 12px;">
-                    <div class="hub-card" onclick="handleFeature('map')" style="background: var(--bg-card); border: 1px solid var(--border); border-radius: var(--radius-sm); padding: 12px 16px; display: flex; align-items: center; gap: 12px; cursor: pointer; transition: var(--transition);">
-                        <div style="width: 36px; height: 36px; border-radius: 10px; background: rgba(13,148,136,0.15); color: #0D9488; display: flex; align-items: center; justify-content: center;" data-icon="map"></div>
-                        <div>
-                            <div style="font-weight: 700; font-size: 13px; color: var(--text);">足迹地图</div>
-                            <div style="font-size: 11px; color: var(--text-muted);">查看标记与路线</div>
-                        </div>
-                    </div>
-                    <div class="hub-card" onclick="GlobeConquest.open()" style="background: var(--bg-card); border: 1px solid rgba(56,189,248,0.25); border-radius: var(--radius-sm); padding: 12px 16px; display: flex; align-items: center; gap: 12px; cursor: pointer; transition: var(--transition);">
-                        <div style="width: 36px; height: 36px; border-radius: 10px; background: rgba(56,189,248,0.15); color: #38BDF8; display: flex; align-items: center; justify-content: center;" data-icon="globe-2"></div>
-                        <div>
-                            <div style="font-weight: 700; font-size: 13px; color: #38BDF8;">3D 点亮地球</div>
-                            <div style="font-size: 11px; color: var(--text-muted);">细密地级市浮雕</div>
-                        </div>
-                    </div>
-                    <div class="hub-card" onclick="PassportModule.open()" style="background: var(--bg-card); border: 1px solid rgba(217,119,6,0.25); border-radius: var(--radius-sm); padding: 12px 16px; display: flex; align-items: center; gap: 12px; cursor: pointer; transition: var(--transition);">
-                        <div style="width: 36px; height: 36px; border-radius: 10px; background: rgba(217,119,6,0.15); color: #D97706; display: flex; align-items: center; justify-content: center;" data-icon="stamp"></div>
-                        <div>
-                            <div style="font-weight: 700; font-size: 13px; color: #D97706;">通关护照本</div>
-                            <div style="font-size: 11px; color: var(--text-muted);">城市复古海关印章</div>
-                        </div>
-                    </div>
-                    <div class="hub-card" onclick="BadgesModule.open()" style="background: var(--bg-card); border: 1px solid rgba(16,185,129,0.25); border-radius: var(--radius-sm); padding: 12px 16px; display: flex; align-items: center; gap: 12px; cursor: pointer; transition: var(--transition);">
-                        <div style="width: 36px; height: 36px; border-radius: 10px; background: rgba(16,185,129,0.15); color: #10B981; display: flex; align-items: center; justify-content: center;" data-icon="award"></div>
-                        <div>
-                            <div style="font-weight: 700; font-size: 13px; color: #10B981;">成就勋章</div>
-                            <div style="font-size: 11px; color: var(--text-muted);">8阶旅行家里程碑</div>
-                        </div>
-                    </div>
+                <div class="hub-hero-grid">
+                    <button type="button" class="hub-card" data-feature="map" onclick="handleFeature('map')">
+                        <div data-icon="map"></div>
+                        <div><div class="hub-card-title">足迹地图</div><div class="hub-card-desc">查看标记与路线</div></div>
+                    </button>
+                    <button type="button" class="hub-card" data-feature="globe" onclick="GlobeConquest.open()">
+                        <div data-icon="globe-2"></div>
+                        <div><div class="hub-card-title">3D 点亮地球</div><div class="hub-card-desc">细密地级市浮雕</div></div>
+                    </button>
+                    <button type="button" class="hub-card" data-feature="passport" onclick="PassportModule.open()">
+                        <div data-icon="stamp"></div>
+                        <div><div class="hub-card-title">通关护照本</div><div class="hub-card-desc">城市复古海关印章</div></div>
+                    </button>
+                    <button type="button" class="hub-card" data-feature="badges" onclick="BadgesModule.open()">
+                        <div data-icon="award"></div>
+                        <div><div class="hub-card-title">成就勋章</div><div class="hub-card-desc">8阶旅行家里程碑</div></div>
+                    </button>
                 </div>
 
                 <!-- 灵动生活实用工具组 (高颜值微拟态微动效) -->
-                <div class="hub-tool-dock">
-                    <button type="button" class="feature-pill-btn pill-amber" onclick="FoodWheel.open()">
-                        <span class="pill-icon-box" data-icon="dices"></span><span>今天吃什么</span>
-                    </button>
-                    <button type="button" class="feature-pill-btn pill-amber" onclick="NearbyFood.open()">
-                        <span class="pill-icon-box" data-icon="utensils"></span><span id="nearby-pill-label">附近觅食</span>
-                    </button>
-                    <button type="button" class="feature-pill-btn pill-amber" onclick="handleFeature('food-rank')">
-                        <span class="pill-icon-box" data-icon="trophy"></span><span id="food-rank-pill-label">城市美食榜</span>
-                    </button>
-                    <button type="button" class="feature-pill-btn pill-emerald" onclick="PackingListModule.open()">
-                        <span class="pill-icon-box" data-icon="briefcase"></span><span>行前清单</span>
-                    </button>
-                    <button type="button" class="feature-pill-btn pill-sky" onclick="handleFeature('replay')">
-                        <span class="pill-icon-box" data-icon="play-circle"></span><span>轨迹回放</span>
-                    </button>
-                    <button type="button" class="feature-pill-btn pill-rose" onclick="handleFeature('timeline')">
-                        <span class="pill-icon-box" data-icon="calendar"></span><span>时光轨迹</span>
-                    </button>
-                    <button type="button" class="feature-pill-btn pill-sky" onclick="handleFeature('cities')">
-                        <span class="pill-icon-box" data-icon="building-2"></span><span>城市排行</span>
-                    </button>
-                    <button type="button" class="feature-pill-btn pill-purple" onclick="handleFeature('ai-story')">
-                        <span class="pill-icon-box" data-icon="sparkles"></span><span>AI游记</span>
-                    </button>
-                    <button type="button" class="feature-pill-btn pill-amber" onclick="handleFeature('expense')">
-                        <span class="pill-icon-box" data-icon="wallet"></span><span>花费账单</span>
-                    </button>
-                    <button type="button" class="feature-pill-btn pill-emerald" onclick="handleFeature('ingredients')">
-                        <span class="pill-icon-box" data-icon="salad"></span><span>美食食材</span>
-                    </button>
-                    <button type="button" class="feature-pill-btn pill-sky" onclick="handleFeature('stats')">
-                        <span class="pill-icon-box" data-icon="bar-chart-3"></span><span>足迹报告</span>
-                    </button>
-                    <button type="button" class="feature-pill-btn" onclick="handleFeature('export')">
-                        <span class="pill-icon-box" data-icon="package"></span><span>数据导出</span>
-                    </button>
+                <div class="hub-tool-dock" aria-label="食光工具">
+                    <button type="button" class="feature-pill-btn pill-amber" data-feature="food-wheel" onclick="FoodWheel.open()"><span class="pill-icon-box" data-icon="dices"></span><span>今天吃什么</span></button>
+                    <button type="button" class="feature-pill-btn pill-amber" data-feature="nearby" onclick="NearbyFood.open()"><span class="pill-icon-box" data-icon="utensils"></span><span id="nearby-pill-label">附近觅食</span></button>
+                    <button type="button" class="feature-pill-btn pill-amber" data-feature="food-rank" onclick="handleFeature('food-rank')"><span class="pill-icon-box" data-icon="trophy"></span><span id="food-rank-pill-label">城市美食榜</span></button>
+                    <button type="button" class="feature-pill-btn pill-emerald" data-feature="packing" onclick="PackingListModule.open()"><span class="pill-icon-box" data-icon="briefcase"></span><span>行前清单</span></button>
+                    <button type="button" class="feature-pill-btn pill-sky" data-feature="replay" onclick="handleFeature('replay')"><span class="pill-icon-box" data-icon="play-circle"></span><span>轨迹回放</span></button>
+                    <button type="button" class="feature-pill-btn pill-rose" data-feature="timeline" onclick="handleFeature('timeline')"><span class="pill-icon-box" data-icon="calendar"></span><span>时光轨迹</span></button>
+                    <button type="button" class="feature-pill-btn pill-sky" data-feature="cities" onclick="handleFeature('cities')"><span class="pill-icon-box" data-icon="building-2"></span><span>城市排行</span></button>
+                    <button type="button" class="feature-pill-btn pill-purple" data-feature="ai-story" onclick="handleFeature('ai-story')"><span class="pill-icon-box" data-icon="sparkles"></span><span>AI游记</span></button>
+                    <button type="button" class="feature-pill-btn pill-amber" data-feature="expense" onclick="handleFeature('expense')"><span class="pill-icon-box" data-icon="wallet"></span><span>花费账单</span></button>
+                    <button type="button" class="feature-pill-btn pill-emerald" data-feature="ingredients" onclick="handleFeature('ingredients')"><span class="pill-icon-box" data-icon="salad"></span><span>美食食材</span></button>
+                    <button type="button" class="feature-pill-btn pill-sky" data-feature="stats" onclick="handleFeature('stats')"><span class="pill-icon-box" data-icon="bar-chart-3"></span><span>足迹报告</span></button>
+                    <button type="button" class="feature-pill-btn" data-feature="export" onclick="handleFeature('export')"><span class="pill-icon-box" data-icon="package"></span><span>数据导出</span></button>
                 </div>
             </div>
 
@@ -308,8 +289,8 @@
                 <button class="btn btn-ghost btn-sm" id="btn-clear-demo" style="display:none" onclick="clearDemoData()">🧹 清空示例数据</button>
                 <button class="btn btn-ghost btn-sm" onclick="handleFeature('timeline')" id="btn-all-records">查看全部 →</button>
             </div>
-            <div class="photo-grid" id="photo-grid"></div>
-            <div class="empty" id="empty" style="display:none">
+            <div class="photo-grid motion-results" id="photo-grid"></div>
+            <div class="empty motion-results" id="empty" style="display:none">
                 <div class="empty-icon" id="empty-icon">📷</div>
                 <h3 id="empty-title">开始你的记录之旅</h3>
                 <p id="empty-desc">记录生活中的美好瞬间，让回忆永不褪色</p>
@@ -333,7 +314,7 @@
                     <div class="modal-title" id="modal-add-title">📸 记录精彩足迹</div>
                     <div style="font-size:12px;color:var(--text-muted);margin-top:2px;" id="modal-add-subtitle">定格旅途风景与烟火美味，生成专属时光记忆</div>
                 </div>
-                <button class="modal-close" onclick="closeModal('add')">✕</button>
+                <button class="modal-close" aria-label="关闭" onclick="closeModal('add')">✕</button>
             </div>
             <div class="modal-body">
                 <div class="form-group">
@@ -481,7 +462,7 @@
         <div class="modal modal-lg">
             <div class="modal-header">
                 <div class="modal-title" id="feature-modal-title"></div>
-                <button class="modal-close" onclick="closeModal('feature')">✕</button>
+                <button class="modal-close" aria-label="关闭" onclick="closeModal('feature')">✕</button>
             </div>
             <div class="modal-body" id="feature-modal-body"></div>
         </div>
@@ -492,7 +473,7 @@
         <div class="modal" style="max-width:420px">
             <div class="modal-header">
                 <div class="modal-title" id="guide-title">快速开始</div>
-                <button class="modal-close" onclick="closeModal('guide')">✕</button>
+                <button class="modal-close" aria-label="关闭" onclick="closeModal('guide')">✕</button>
             </div>
             <div class="modal-body" style="text-align:center">
                 <div id="guide-step-icon"></div>
@@ -513,7 +494,7 @@
         <div class="modal" style="max-width: 400px;">
             <div class="modal-header">
                 <div class="modal-title" id="auth-modal-title">登录</div>
-                <button class="modal-close" onclick="closeModal('auth')">✕</button>
+                <button class="modal-close" aria-label="关闭" onclick="closeModal('auth')">✕</button>
             </div>
             <div class="modal-body">
                 <div class="form-group">
@@ -539,7 +520,7 @@
         </div>
     </div>
 
-    <div class="toast" id="toast"></div>
+    <div class="toast" id="toast" role="status"></div>
 
     <script>
         // ========== 安全防护与 XSS 转义 ==========
@@ -576,86 +557,51 @@
             const brandSlogan = document.querySelector('.header-subtitle-tag');
             if (brandSlogan) brandSlogan.textContent = isEn ? 'Travel & Food Map' : '旅行与寻味记忆';
 
-            const themeBtn = document.getElementById('theme-toggle');
-            if (themeBtn) themeBtn.title = isEn ? 'Toggle Theme' : '切换主题';
+            const themeBtn = document.getElementById('theme-btn');
+            if (themeBtn) { themeBtn.title = isEn ? 'Toggle Theme' : '切换主题'; themeBtn.setAttribute('aria-label', themeBtn.title); }
             const langBtn = document.getElementById('lang-btn');
-            if (langBtn) langBtn.title = isEn ? 'Switch Language' : '切换语言';
-            const adminLink = document.querySelector('.header a[href*="admin"]');
-            if (adminLink) adminLink.title = isEn ? 'Admin Dashboard' : '管理后台';
+            if (langBtn) { langBtn.title = isEn ? 'Switch Language' : '切换语言'; langBtn.setAttribute('aria-label', langBtn.title); }
+            const adminLink = document.querySelector('.header button[onclick*="admin.html"]');
+            if (adminLink) { adminLink.title = isEn ? 'Admin Dashboard' : '管理后台'; adminLink.setAttribute('aria-label', adminLink.title); }
 
-            // 2. 筛选胶囊 (全部 / 旅行 / 美食 / 专属回忆)
-            const pillAll = document.querySelector('.mode-pill[data-filter="all"]');
-            if (pillAll) pillAll.textContent = isEn ? 'All' : '全部';
-            const pillTravel = document.querySelector('.mode-pill[data-filter="travel"]');
-            if (pillTravel) pillTravel.textContent = isEn ? '✈️ Travel' : '✈️ 旅行探索';
-            const pillFood = document.querySelector('.mode-pill[data-filter="food"]');
-            if (pillFood) pillFood.textContent = isEn ? '🍜 Food' : '🍜 美食寻味';
-            const pillLove = document.querySelector('.mode-pill[data-filter="love"]');
-            if (pillLove) pillLove.textContent = isEn ? '💕 Memories' : '💕 专属回忆';
-
-            // 3. 4 大核心展馆卡片
-            const hubCards = document.querySelectorAll('.hub-card');
-            if (hubCards.length >= 4) {
-                const c1T = hubCards[0].querySelector('[style*="font-weight: 700"]');
-                const c1D = hubCards[0].querySelector('[style*="font-size: 11px"]');
-                if (c1T) c1T.textContent = isEn ? 'Footprint Map' : '足迹地图';
-                if (c1D) c1D.textContent = isEn ? 'Pan, zoom and explore' : '缩放与漫游探索';
-
-                const c2T = hubCards[1].querySelector('[style*="font-weight: 700"]');
-                const c2D = hubCards[1].querySelector('[style*="font-size: 11px"]');
-                if (c2T) c2T.textContent = isEn ? '3D Globe' : '3D点亮地球';
-                if (c2D) c2D.textContent = isEn ? 'Twinkle shimmer beacons' : '星空微光打卡亮点';
-
-                const c3T = hubCards[2].querySelector('[style*="font-weight: 700"]');
-                const c3D = hubCards[2].querySelector('[style*="font-size: 11px"]');
-                if (c3T) c3T.textContent = isEn ? 'Passport Book' : '通关护照本';
-                if (c3D) c3D.textContent = isEn ? 'City vintage seals' : '城市复古海关印章';
-
-                const c4T = hubCards[3].querySelector('[style*="font-weight: 700"]');
-                const c4D = hubCards[3].querySelector('[style*="font-size: 11px"]');
-                if (c4T) c4T.textContent = isEn ? 'Achievements' : '成就勋章';
-                if (c4D) c4D.textContent = isEn ? '8-tier milestones' : '8阶旅行家里程碑';
-            }
-
-            // 4. 工具栏按钮 (Tool Dock)
-            const toolLabels = {
-                foodWheel: isEn ? 'Food Wheel' : '今天吃什么',
-                nearbyFood: isEn ? 'Nearby Eats' : '附近觅食',
-                foodRank: isEn ? 'Food Ranking' : '城市美食榜',
-                packingList: isEn ? 'Packing List' : '行前清单',
-                replay: isEn ? 'Replay' : '轨迹回放',
-                timeline: isEn ? 'Timeline' : '时光轨迹',
-                cities: isEn ? 'City Rank' : '城市排行',
-                aiStory: isEn ? 'AI Story' : 'AI游记',
-                expense: isEn ? 'Expenses' : '花费账单',
-                ingredients: isEn ? 'Ingredients' : '美食食材',
-                stats: isEn ? 'Footprint Report' : '足迹报告',
-                export: isEn ? 'Export' : '数据导出'
+            // 筛选分段控件只更新文字节点，保留 SVG 图标。
+            const pillLabels = {
+                all: isEn ? 'All moments' : '全部足迹',
+                travel: isEn ? 'Travel' : '旅行探索',
+                food: isEn ? 'Food' : '美食寻味',
+                love: isEn ? 'Memories' : '专属回忆'
             };
-            const btnFoodWheel = document.querySelector('.feature-pill-btn[onclick*="FoodWheel"] span:last-child');
-            if (btnFoodWheel) btnFoodWheel.textContent = toolLabels.foodWheel;
-            const btnNearbyFood = document.querySelector('.feature-pill-btn[onclick*="NearbyFood"] span:last-child');
-            if (btnNearbyFood) btnNearbyFood.textContent = toolLabels.nearbyFood;
-            const btnFoodRank = document.querySelector('.feature-pill-btn[onclick*="food-rank"] span:last-child');
-            if (btnFoodRank) btnFoodRank.textContent = toolLabels.foodRank;
-            const btnPacking = document.querySelector('.feature-pill-btn[onclick*="PackingList"] span:last-child');
-            if (btnPacking) btnPacking.textContent = toolLabels.packingList;
-            const btnReplay = document.querySelector('.feature-pill-btn[onclick*="replay"] span:last-child');
-            if (btnReplay) btnReplay.textContent = toolLabels.replay;
-            const btnTimeline = document.querySelector('.feature-pill-btn[onclick*="timeline"] span:last-child');
-            if (btnTimeline) btnTimeline.textContent = toolLabels.timeline;
-            const btnCities = document.querySelector('.feature-pill-btn[onclick*="cities"] span:last-child');
-            if (btnCities) btnCities.textContent = toolLabels.cities;
-            const btnAi = document.querySelector('.feature-pill-btn[onclick*="ai-story"] span:last-child');
-            if (btnAi) btnAi.textContent = toolLabels.aiStory;
-            const btnExpense = document.querySelector('.feature-pill-btn[onclick*="expense"] span:last-child');
-            if (btnExpense) btnExpense.textContent = toolLabels.expense;
-            const btnIngredients = document.querySelector('.feature-pill-btn[onclick*="ingredients"] span:last-child');
-            if (btnIngredients) btnIngredients.textContent = toolLabels.ingredients;
-            const btnStats = document.querySelector('.feature-pill-btn[onclick*="stats"] span:last-child');
-            if (btnStats) btnStats.textContent = toolLabels.stats;
-            const btnExport = document.querySelector('.feature-pill-btn[onclick*="export"] span:last-child');
-            if (btnExport) btnExport.textContent = toolLabels.export;
+            Object.entries(pillLabels).forEach(([filter, label]) => {
+                const labelNode = document.querySelector(`.mode-pill[data-filter="${filter}"] span:last-child`);
+                if (labelNode) labelNode.textContent = label;
+            });
+
+            // 核心展馆与工具使用稳定 data-feature 钩子。
+            const hubCopy = {
+                map: [isEn ? 'Footprint Map' : '足迹地图', isEn ? 'Pan, zoom and explore' : '查看标记与路线'],
+                globe: [isEn ? '3D Globe' : '3D 点亮地球', isEn ? 'Cities in shimmering relief' : '细密地级市浮雕'],
+                passport: [isEn ? 'Passport Book' : '通关护照本', isEn ? 'City vintage seals' : '城市复古海关印章'],
+                badges: [isEn ? 'Achievements' : '成就勋章', isEn ? '8-tier milestones' : '8阶旅行家里程碑']
+            };
+            Object.entries(hubCopy).forEach(([feature, copy]) => {
+                const card = document.querySelector(`.hub-card[data-feature="${feature}"]`);
+                const title = card && card.querySelector('.hub-card-title');
+                const desc = card && card.querySelector('.hub-card-desc');
+                if (title) title.textContent = copy[0];
+                if (desc) desc.textContent = copy[1];
+            });
+            const toolLabels = {
+                'food-wheel': isEn ? 'Food Wheel' : '今天吃什么', nearby: isEn ? 'Nearby Eats' : '附近觅食',
+                'food-rank': isEn ? 'Food Ranking' : '城市美食榜', packing: isEn ? 'Packing List' : '行前清单',
+                replay: isEn ? 'Replay' : '轨迹回放', timeline: isEn ? 'Timeline' : '时光轨迹',
+                cities: isEn ? 'City Rank' : '城市排行', 'ai-story': isEn ? 'AI Story' : 'AI游记',
+                expense: isEn ? 'Expenses' : '花费账单', ingredients: isEn ? 'Ingredients' : '美食食材',
+                stats: isEn ? 'Footprint Report' : '足迹报告', export: isEn ? 'Export' : '数据导出'
+            };
+            Object.entries(toolLabels).forEach(([feature, label]) => {
+                const node = document.querySelector(`.feature-pill-btn[data-feature="${feature}"] span:last-child`);
+                if (node) node.textContent = label;
+            });
 
             // 5. 快速数据统计面板 (Quick Stats)
             const statL2 = document.getElementById('stat-l2');
@@ -663,12 +609,26 @@
             const statL3 = document.getElementById('stat-l3');
             if (statL3) statL3.textContent = isEn ? 'Photos' : '珍贵照片';
 
-            // 6. 列表操作按钮
+            // Hero 与列表操作
+            const heroEyebrow = document.getElementById('hero-eyebrow');
+            if (heroEyebrow) heroEyebrow.textContent = isEn ? 'FOOD TIME MACHINE · YOUR LIVING ARCHIVE' : 'FOOD TIME MACHINE · 私人食光志';
+            const heroTitle = document.getElementById('hero-title');
+            if (heroTitle) heroTitle.innerHTML = isEn ? 'Every meal,<br><em>a place in time.</em>' : '每一餐，<br><em>都是时光坐标。</em>';
+            const heroDesc = document.getElementById('hero-desc');
+            if (heroDesc) heroDesc.textContent = isEn ? 'Keep landscapes, flavors and places together. A quiet living archive for the moments worth returning to.' : '收藏沿途的风景与烟火，让照片、味道和地点在时间里彼此相连。不必赶路，回味本身就是一场旅行。';
+            const heroAdd = document.getElementById('hero-add-label');
+            if (heroAdd) heroAdd.textContent = isEn ? 'Capture this moment' : '记录这一刻';
+            const heroNearby = document.getElementById('hero-nearby-label');
+            if (heroNearby) heroNearby.textContent = isEn ? 'Nearby eats' : '附近觅食';
+            const heroFootnote = document.getElementById('hero-footnote');
+            if (heroFootnote) heroFootnote.textContent = isEn ? 'Local and cloud modes. Your memories stay yours.' : '本地与云端双模式，回忆始终属于你';
+
+            // 列表操作按钮
             const btnClearDemo = document.getElementById('btn-clear-demo');
             if (btnClearDemo) btnClearDemo.textContent = isEn ? '🧹 Clear Demo Data' : '🧹 清空示例数据';
             const btnLoadDemo = document.getElementById('btn-load-demo');
             if (btnLoadDemo) btnLoadDemo.textContent = isEn ? '✨ Load Demo Data' : '✨ 加载示例数据';
-            const btnViewAll = document.getElementById('btn-view-all');
+            const btnViewAll = document.getElementById('btn-all-records');
             if (btnViewAll) btnViewAll.textContent = isEn ? 'View All →' : '查看全部 →';
 
             // 7. 添加记录弹窗 (Add Modal)
@@ -714,7 +674,7 @@
             const btnSave = document.getElementById('btn-save-record');
             if (btnSave) btnSave.textContent = isEn ? '✨ Save Footprint' : '✨ 保存珍贵足迹';
 
-            const fab = document.getElementById('fab');
+            const fab = document.getElementById('fab-add');
             if (fab) fab.title = isEn ? 'Add Footprint' : '记录足迹';
 
             selectRecordType(selectedRecordType);
@@ -943,21 +903,31 @@
             localStorage.removeItem('footprint_token');
             localStorage.removeItem('footprint_user');
             updateAuthUI();
-            toggleUserMenu();
+            setUserMenu(false);
             toast('已退出登录');
         }
 
-        function toggleUserMenu() {
+        function setUserMenu(open) {
             const dropdown = document.getElementById('user-dropdown');
-            dropdown.style.display = dropdown.style.display === 'none' ? 'block' : 'none';
+            const button = document.getElementById('user-btn');
+            if (!open && dropdown.contains(document.activeElement)) button.focus();
+            dropdown.inert = !open;
+            dropdown.classList.toggle('is-open', open);
+            button.setAttribute('aria-expanded', String(open));
         }
 
-        // Close dropdown when clicking outside
-        document.addEventListener('click', function(e) {
-            const dropdown = document.getElementById('user-dropdown');
-            const btn = document.getElementById('user-btn');
-            if (dropdown && !dropdown.contains(e.target) && !btn?.contains(e.target)) {
-                dropdown.style.display = 'none';
+        function toggleUserMenu() {
+            const button = document.getElementById('user-btn');
+            setUserMenu(button.getAttribute('aria-expanded') !== 'true');
+        }
+
+        document.addEventListener('click', event => {
+            if (!event.target.closest('.user-menu')) setUserMenu(false);
+        });
+        document.addEventListener('keydown', event => {
+            if (event.key === 'Escape' && document.getElementById('user-btn').getAttribute('aria-expanded') === 'true') {
+                setUserMenu(false);
+                document.getElementById('user-btn').focus();
             }
         });
 
@@ -1046,6 +1016,7 @@
             applyLang();
             initDragDrop();
             await loadRecords();
+            upgradeDemoAssets();
             render();
             updateDemoButtons();
             initMainMap();
@@ -1057,17 +1028,13 @@
                 CouplePair.fetchStatus();
             }
 
-            // 点击模态框灰色遮罩背景自动关闭弹窗
-            document.querySelectorAll('.modal-overlay').forEach(overlay => {
-                if (!overlay._backdropBound) {
-                    overlay._backdropBound = true;
-                    overlay.addEventListener('click', (e) => {
-                        if (e.target === overlay) {
-                            overlay.classList.remove('active');
-                        }
+            if (!window.AppMotion) {
+                document.querySelectorAll('.modal-overlay[id^="modal-"]').forEach(overlay => {
+                    overlay.addEventListener('click', event => {
+                        if (event.target === overlay) closeModal(overlay.id.slice(6));
                     });
-                }
-            });
+                });
+            }
 
             // Show guide for new users (once only)
             if (!state.records.length && !localStorage.getItem('footprint_guide_seen')) {
@@ -1288,7 +1255,7 @@
                 toast('已从队列移除');
                 const updated = await FootprintDB.getAllOutbox();
                 if (updated.length === 0) {
-                    document.getElementById('feature-modal').classList.remove('active');
+                    closeModal('feature');
                 } else {
                     showFeatureModal('📤 离线同步队列管理', renderContent(updated));
                 }
@@ -1467,10 +1434,7 @@
                 if (titleEl) titleEl.textContent = layout.siteTitle;
                 document.title = `${layout.siteTitle} · 记录旅行与美食`;
             }
-            if (layout.logoEmoji) {
-                const iconEl = document.getElementById('logo-icon');
-                if (iconEl) iconEl.textContent = layout.logoEmoji;
-            }
+            // 品牌图标固定使用时间环 SVG；旧 logoEmoji 配置仅作兼容保留。
             if (layout.defaultFilter && !state.userSelectedFilter) {
                 if (layout.defaultFilter === 'love' && !state.coupleMode) {
                     setFootprintFilter('all');
@@ -1483,18 +1447,14 @@
                 if (mapEl) mapEl.style.height = layout.mapHeight;
             }
             if (Array.isArray(layout.visibleFeatures)) {
-                const featureButtons = document.querySelectorAll('.feature-pills-bar .feature-pill-btn');
+                const featureButtons = document.querySelectorAll('.hub-tool-dock .feature-pill-btn');
                 featureButtons.forEach(btn => {
-                    const clickAttr = btn.getAttribute('onclick') || '';
-                    const match = clickAttr.match(/handleFeature\('([^']+)'\)/);
-                    if (match) {
-                        const featKey = match[1];
-                        btn.style.display = layout.visibleFeatures.includes(featKey) ? '' : 'none';
-                    }
+                    const featKey = btn.dataset.feature;
+                    btn.style.display = !featKey || layout.visibleFeatures.includes(featKey) ? '' : 'none';
                 });
             }
             if (layout.cardLayout === 'dense') {
-                const gridEl = document.getElementById('record-grid');
+                const gridEl = document.getElementById('photo-grid');
                 if (gridEl) gridEl.style.gridTemplateColumns = 'repeat(auto-fill, minmax(240px, 1fr))';
             }
         }
@@ -1586,20 +1546,26 @@
         }
 
         // ========== Theme ==========
+        function updateThemeButton(theme) {
+            const button = document.getElementById('theme-btn');
+            if (!button) return;
+            button.innerHTML = `<span data-icon="${theme === 'dark' ? 'sun' : 'moon'}"></span>`;
+            button.setAttribute('aria-label', theme === 'dark' ? '切换到浅色模式' : '切换到深色模式');
+            if (window.AppIcons) AppIcons.renderAll(button);
+        }
         function loadTheme() {
-            // 统一使用 footprint_theme key（与 ui.js 一致），兼容读取旧 theme key
-            const t = localStorage.getItem('footprint_theme') || localStorage.getItem('theme') || 'dark';
+            const t = localStorage.getItem('footprint_theme') || localStorage.getItem('theme') || 'light';
             document.documentElement.setAttribute('data-theme', t);
-            document.getElementById('theme-btn').textContent = t === 'dark' ? '🌙' : '☀️';
+            updateThemeButton(t);
         }
         function toggleTheme() {
             const c = document.documentElement.getAttribute('data-theme');
             const n = c === 'dark' ? 'light' : 'dark';
             document.documentElement.setAttribute('data-theme', n);
             localStorage.setItem('footprint_theme', n);
-            localStorage.removeItem('theme');  // 清理旧 key，彻底统一
-            document.getElementById('theme-btn').textContent = n === 'dark' ? '🌙' : '☀️';
-            toast(n === 'dark' ? '🌙 深色模式' : '☀️ 浅色模式');
+            localStorage.removeItem('theme');
+            updateThemeButton(n);
+            toast(n === 'dark' ? '曜石夜色' : '暖瓷晨光');
         }
 
         // ========== Record Type & Filter ==========
@@ -1636,12 +1602,21 @@
             }
         }
 
-        function setFootprintFilter(filter) {
+        function setFootprintFilter(filter, animate = false) {
+            const changed = state.filter !== filter;
             state.filter = filter;
+            document.documentElement.setAttribute('data-mode', filter === 'all' ? 'food' : filter);
             document.querySelectorAll('#mode-switcher .mode-pill').forEach(btn => {
-                btn.classList.toggle('active', btn.dataset.filter === filter);
+                const active = btn.dataset.filter === filter;
+                btn.classList.toggle('active', active);
+                btn.setAttribute('aria-pressed', String(active));
             });
             render();
+            if (changed && animate) {
+                const grid = document.getElementById('photo-grid');
+                const empty = document.getElementById('empty');
+                window.AppMotion?.refreshResults(grid.style.display === 'none' ? empty : grid);
+            }
             initMainMap();
         }
 
@@ -1652,8 +1627,7 @@
             const btn = document.getElementById('btn-map-highscore');
             const text = document.getElementById('map-highscore-text');
             const isEn = currentLang === 'en';
-            if (btn) btn.style.background = window._mapHighScoreOnly ? 'linear-gradient(135deg,#FDE047,#F59E0B)' : '';
-            if (btn) btn.style.color = window._mapHighScoreOnly ? '#1a1a1a' : '';
+            if (btn) { btn.classList.toggle('active', window._mapHighScoreOnly); btn.style.background = ''; btn.style.color = ''; }
             if (text) text.textContent = window._mapHighScoreOnly ? (isEn ? 'High-Rated Only ✓' : '只看高分 ✓') : (isEn ? 'High-Rated Only' : '只看高分');
             initMainMap();
         }
@@ -1765,9 +1739,8 @@
 
         // ========== Mode ==========
         function applyMode() {
-            document.documentElement.setAttribute('data-mode', 'travel');
-            const logoIcon = document.getElementById('logo-icon');
-            if (logoIcon) logoIcon.textContent = '✈️';
+            const mode = state.filter && state.filter !== 'all' ? state.filter : 'food';
+            document.documentElement.setAttribute('data-mode', mode);
             updateCoupleUI();
         }
 
@@ -1786,17 +1759,30 @@
             }
         }
 
-        // ========== Particles ==========
+        // ========== Ambient motion ==========
         function initParticles() {
-            const colors = state.coupleMode ? ['#EC4899','#8B5CF6'] : ['#3B82F6','#10B981'];
-            try {
-                tsParticles.load("particles-bg", { fullScreen:false, fpsLimit:60, particles:{ number:{value:30}, color:{value:colors}, opacity:{value:0.12}, size:{value:3}, line_linked:{enable:true,distance:150,opacity:0.06}, move:{enable:true,speed:0.8} }, interactivity:{events:{onhover:{enable:true,mode:"grab"}}} });
-            } catch(e) { console.log('Particles init failed:', e); }
+            // 暖光食间使用静态环境光；持续粒子动画已由设计系统替代。
+            return;
         }
 
         // ========== Render ==========
+        function renderHeroSpotlight(records) {
+            const host = document.getElementById('hero-spotlight');
+            if (!host) return;
+            const latest = (records || [])[0];
+            if (!latest) {
+                host.innerHTML = `<div class="hero-empty"><div class="hero-empty-ring" aria-hidden="true"></div><strong>${currentLang === 'en' ? 'Your first moment awaits' : '第一段食光，等你落笔'}</strong><span>${currentLang === 'en' ? 'A photo, a flavor and a place are enough to begin.' : '一张照片、一种味道、一个地方，就足以开始。'}</span></div>`;
+                return;
+            }
+            const image = latest.images && latest.images[0] ? `<img src="${escapeHtml(resolveAssetUrl(latest.images[0]))}" alt="${escapeHtml(latest.title)}">` : '';
+            host.innerHTML = `<button type="button" class="hero-spotlight-card" aria-label="${escapeHtml(latest.title)}"><div class="hero-spotlight-media">${image}</div><div class="hero-spotlight-caption"><span class="label">${currentLang === 'en' ? 'LATEST MEMORY' : '最近食光'}</span><strong>${escapeHtml(latest.title)}</strong><time>${escapeHtml(latest.date || '')}</time></div></button>`;
+            const card = host.querySelector('button');
+            if (card) card.addEventListener('click', () => viewRecord(latest.id));
+        }
+
         function render() {
             const filtered = getFilteredRecords();
+            renderHeroSpotlight(state.records);
             const locationSet = new Set(filtered.filter(r => r.location).map(r => r.location));
             
             document.getElementById('stat-records').textContent = filtered.length;
@@ -1806,16 +1792,16 @@
             const isEn = currentLang === 'en';
             if (state.filter === 'travel') {
                 document.getElementById('stat-l1').textContent = isEn ? 'Trips' : '旅行记录';
-                document.getElementById('records-title').textContent = isEn ? '✈️ Travel Footprints' : '✈️ 旅行探索';
+                document.getElementById('records-title').textContent = isEn ? 'Travel footprints' : '旅行探索';
             } else if (state.filter === 'food') {
                 document.getElementById('stat-l1').textContent = isEn ? 'Food Spots' : '美食打卡';
-                document.getElementById('records-title').textContent = isEn ? '🍜 Food Discoveries' : '🍜 美食寻味';
+                document.getElementById('records-title').textContent = isEn ? 'Food discoveries' : '美食寻味';
             } else if (state.filter === 'love') {
                 document.getElementById('stat-l1').textContent = isEn ? 'Memories' : '专属回忆';
-                document.getElementById('records-title').textContent = isEn ? '💕 Romantic Memories' : '💕 恋爱回忆';
+                document.getElementById('records-title').textContent = isEn ? 'Romantic memories' : '恋爱回忆';
             } else {
                 document.getElementById('stat-l1').textContent = isEn ? 'All Footprints' : '全部足迹';
-                document.getElementById('records-title').textContent = isEn ? '📸 Recent Footprints' : '📸 最近足迹';
+                document.getElementById('records-title').textContent = isEn ? 'Recent moments' : '最近食光';
             }
 
             const grid = document.getElementById('photo-grid');
@@ -1837,15 +1823,15 @@
                     });
                 }
                 const recentRecords = displayRecords.slice(0, 12);
-                grid.innerHTML = recentRecords.map((r, i) => {
+                grid.innerHTML = recentRecords.map(r => {
                     const isLove = !!(r.is_couple || r.mode === 'love');
                     const tagClass = r.mode === 'food' ? 'tag-food' : (r.mode === 'love' ? 'tag-love' : 'tag-travel');
-                    const modeLabel = r.mode === 'food' ? (isEn ? '🍜 Food' : '🍜 美食') : (r.mode === 'love' ? (isEn ? '💕 Memory' : '💕 回忆') : (isEn ? '✈️ Travel' : '✈️ 旅行'));
-                    const coupleBadge = isEn ? '💕 Memory' : '💕 专属回忆';
-                    const priceLabel = isEn ? `Avg ¥${r.price}` : `人均¥${r.price}`;
+                    const modeLabel = r.mode === 'food' ? (isEn ? 'Food' : '美食') : (r.mode === 'love' ? (isEn ? 'Memory' : '回忆') : (isEn ? 'Travel' : '旅行'));
+                    const coupleBadge = isEn ? 'Together' : '双人食光';
+                    const priceLabel = isEn ? `Avg ¥${r.price}` : `人均 ¥${r.price}`;
                     return `
-                        <div class="photo-card" onclick="viewRecord('${r.id}')" style="animation:modalIn 0.4s ease ${i*0.05}s backwards">
-                            <div style="position:absolute;top:16px;right:16px;display:flex;gap:4px;z-index:2">
+                        <article class="photo-card" role="button" tabindex="0" data-record-id="${escapeHtml(r.id)}">
+                            <div class="photo-card-badges">
                                 <span class="photo-card-tag ${tagClass}">${modeLabel}</span>
                                 ${isLove && r.mode !== 'love' ? `<span class="photo-card-tag tag-love">${coupleBadge}</span>` : ''}
                             </div>
@@ -1853,18 +1839,31 @@
                             <div class="photo-card-body">
                                 <div class="photo-card-title">${escapeHtml(r.title)}</div>
                                 <div class="photo-card-meta">
-                                    ${r.location ? `<span>📍 ${escapeHtml(r.location)}</span>` : ''}
-                                    ${(window._sortByDistance && _recordDistanceText(r)) ? `<span style="color:#0D9488;font-weight:700">🧭 ${_recordDistanceText(r)}</span>` : ''}
-                                    <span>📅 ${escapeHtml(r.date||'')}</span>
-                                    ${r.rating ? `<span>⭐ ${escapeHtml(r.rating)}</span>` : ''}
-                                    ${r.price ? `<span style="color:#F59E0B;font-weight:700;margin-left:auto">${priceLabel}</span>` : ''}
+                                    ${r.location ? `<span><i data-icon="map-pin"></i>${escapeHtml(r.location)}</span>` : ''}
+                                    ${(window._sortByDistance && _recordDistanceText(r)) ? `<span style="color:var(--teal);font-weight:700"><i data-icon="compass"></i>${_recordDistanceText(r)}</span>` : ''}
+                                    <span><i data-icon="calendar"></i>${escapeHtml(r.date||'')}</span>
+                                    ${r.rating ? `<span style="color:var(--gold)">★ ${escapeHtml(r.rating)}</span>` : ''}
+                                    ${r.price ? `<span style="color:var(--primary);font-weight:700;margin-left:auto">${priceLabel}</span>` : ''}
                                 </div>
                             </div>
-                        </div>`;
+                        </article>`;
                 }).join('');
             }
             if (window.AppIcons) AppIcons.renderAll();
         }
+
+        const photoGrid = document.getElementById('photo-grid');
+        function openPhotoCard(event) {
+            const card = event.target.closest('.photo-card[data-record-id]');
+            if (!card) return;
+            if (event.type === 'keydown') {
+                if (!['Enter', ' '].includes(event.key) || event.repeat) return;
+                event.preventDefault();
+            }
+            viewRecord(card.dataset.recordId);
+        }
+        photoGrid.addEventListener('click', openPhotoCard);
+        photoGrid.addEventListener('keydown', openPhotoCard);
 
         // 1、4、9 宫格照片多图排版引擎 (支持未铺满时艺术模糊卡片占位)
         function renderMosaic(images, title) {
@@ -1951,8 +1950,23 @@
         }
 
         // ========== Demo Data ==========
-        function demoImg(emoji, c1, c2) {
-            return `data:image/svg+xml;utf8,<svg xmlns=%22http://www.w3.org/2000/svg%22 width=%22400%22 height=%22300%22><defs><linearGradient id=%22g%22 x1=%220%22 y1=%220%22 x2=%221%22 y2=%221%22><stop offset=%220%22 stop-color=%22%23${c1}%22/><stop offset=%221%22 stop-color=%22%23${c2}%22/></linearGradient></defs><rect width=%22400%22 height=%22300%22 fill=%22url(%23g)%22/><text x=%22200%22 y=%22175%22 font-size=%2272%22 text-anchor=%22middle%22>${emoji}</text></svg>`;
+        function upgradeDemoAssets() {
+            if (localStorage.getItem('footprint_demo') !== '1' || localStorage.getItem('footprint_demo_version') === '3') return;
+            const assetMap = {
+                '西安 · 古城探秘': ['assets/demo/xian-city-wall.webp'],
+                '杭州 · 西湖漫步': ['assets/demo/hangzhou-west-lake.webp'],
+                '成都 · 火锅之夜': ['assets/demo/chengdu-hotpot.webp'],
+                '桂林 · 漓江竹筏画中游': ['assets/demo/guilin-li-river.webp'],
+                '厦门 · 鼓浪屿日落': ['assets/demo/xiamen-gulangyu-sunset.webp']
+            };
+            let changed = false;
+            state.records = state.records.map(record => {
+                if (!assetMap[record.title]) return record;
+                changed = true;
+                return { ...record, images: [...assetMap[record.title]], metadata: { ...(record.metadata || {}), images: [] } };
+            });
+            if (changed) persistLocalRecords();
+            localStorage.setItem('footprint_demo_version', '3');
         }
 
         function loadDemoData(silent = false) {
@@ -1968,60 +1982,56 @@
                     id: generateId(),
                     mode: 'travel',
                     title: '西安 · 古城探秘',
-                    description: '古城墙骑行追落日，大雁塔遥望大唐盛世。千年古都的青砖灰瓦间，流淌着厚重悠远的华夏文明。（演示 1 图大图格局）',
+                    description: '古城墙骑行追落日，大雁塔遥望大唐盛世。千年古都的青砖灰瓦间，流淌着厚重悠远的华夏文明。',
                     location: '陕西西安 · 城墙',
                     latitude: 34.2541,
                     longitude: 108.9422,
                     date: '2026-04-10',
-                    images: [demoImg('🏯','f59e0b','ef4444')],
+                    images: ['assets/demo/xian-city-wall.webp'],
                     metadata: { images: [] },
                     createdAt: now
                 },
-                // 【格局 2】: 4 宫格满格 (2x2 对称排版) 展示
+                // 【格局 2】: 真实摄影单图
                 {
                     id: generateId(),
                     mode: 'travel',
                     title: '杭州 · 西湖漫步',
-                    description: '西湖的清晨格外安静，断桥残雪倒映在水中，像一幅水墨画。沿着苏堤漫步，微风拂过湖面，令人心旷神怡。（演示 4 宫格满格格局）',
+                    description: '西湖的清晨格外安静，断桥残雪倒映在水中，像一幅水墨画。沿着苏堤漫步，微风拂过湖面，令人心旷神怡。',
                     location: '浙江杭州 · 西湖',
                     latitude: 30.2590,
                     longitude: 120.1490,
                     date: '2026-07-20',
-                    images: [demoImg('✈️','6366f1','818cf8'), demoImg('🌊','3b82f6','60a5fa'), demoImg('🌿','10b981','34d399'), demoImg('⛵','06b6d4','67e8f9')],
+                    images: ['assets/demo/hangzhou-west-lake.webp'],
                     metadata: { images: [] },
                     createdAt: now
                 },
-                // 【格局 3】: 9 宫格满格 (3x3 矩阵排版) 展示
+                // 【格局 3】: 真实美食摄影
                 {
                     id: generateId(),
                     mode: 'food',
                     title: '成都 · 火锅之夜',
-                    description: '红油滚烫，巴适得板！巷弄里的烟火气最抚凡人心，鲜切毛肚七上八下，红糖糍粑外酥里糯。（演示 9 宫格满格格局）',
+                    description: '红油滚烫，巴适得板！巷弄里的烟火气最抚凡人心，鲜切毛肚七上八下，红糖糍粑外酥里糯。',
                     location: '四川成都 · 宽窄巷子',
                     latitude: 30.6690,
                     longitude: 104.0610,
                     date: '2026-06-15',
                     rating: 5,
                     price: 128,
-                    images: [
-                        demoImg('🍲','ef4444','f87171'), demoImg('🍢','f97316','fb923c'), demoImg('🥟','f59e0b','fcd34d'),
-                        demoImg('🌶️','dc2626','ef4444'), demoImg('🐼','10b981','34d399'), demoImg('🍜','84cc16','a3e635'),
-                        demoImg('🍵','06b6d4','22d3ee'), demoImg('🥢','8b5cf6','a78bfa'), demoImg('🍮','ec4899','f472b6')
-                    ],
+                    images: ['assets/demo/chengdu-hotpot.webp'],
                     metadata: { images: [] },
                     createdAt: now
                 },
-                // 【格局 4】: 未铺满宫格时的艺术模糊卡片占位展示 (2 图排在 4 宫格中，后 2 格优雅磨砂卡片占位)
+                // 【格局 4】: 真实山水摄影
                 {
                     id: generateId(),
                     mode: 'travel',
                     title: '桂林 · 漓江竹筏画中游',
-                    description: '桂林山水甲天下，轻舟泛过九马画山。两张图片置入4宫格，空缺区域自动呈现艺术模糊卡片占位，告别漆黑一片。（演示未铺满占位规则）',
+                    description: '桂林山水甲天下，轻舟泛过九马画山。晨雾散去时，梯田与群峰一起映进水面。',
                     location: '广西桂林 · 阳朔漓江',
                     latitude: 24.7794,
                     longitude: 110.4951,
                     date: '2026-05-18',
-                    images: [demoImg('🏞️','059669','10b981'), demoImg('🎋','10b981','34d399')],
+                    images: ['assets/demo/guilin-li-river.webp'],
                     metadata: { images: [] },
                     createdAt: now
                 },
@@ -2036,7 +2046,7 @@
                     latitude: 24.4470,
                     longitude: 118.0670,
                     date: '2026-05-01',
-                    images: [demoImg('🌅','ec4899','f472b6'), demoImg('🏖️','06b6d4','38bdf8'), demoImg('🎵','8b5cf6','c084fc'), demoImg('🌴','10b981','34d399')],
+                    images: ['assets/demo/xiamen-gulangyu-sunset.webp'],
                     metadata: { images: [] },
                     createdAt: now
                 }
@@ -2109,6 +2119,7 @@
 
             persistLocalRecords();
             localStorage.setItem('footprint_demo', '1');
+            localStorage.setItem('footprint_demo_version', '3');
             localStorage.setItem('footprint_guide_seen', '1');
             render();
             initMainMap();
@@ -2660,7 +2671,8 @@
 
         // ========== Modal ==========
         function openModal(type) {
-            document.getElementById(`modal-${type}`).classList.add('active');
+            const overlay = document.getElementById(`modal-${type}`);
+            if (!overlay) return;
             if (type === 'add') {
                 if (!state.editingId) {
                     document.getElementById('input-date').value = new Date().toISOString().split('T')[0];
@@ -2673,9 +2685,14 @@
                 if (tagEl) tagEl.style.display = state.coupleMode ? 'block' : 'none';
             }
             if (type === 'guide') { state.guideStep = 0; renderGuideStep(); }
+            if (window.AppMotion) AppMotion.setDialogState(overlay, true, { dismiss: () => closeModal(type) });
+            else overlay.classList.add('active');
         }
         function closeModal(type) {
-            document.getElementById(`modal-${type}`).classList.remove('active');
+            const overlay = document.getElementById(`modal-${type}`);
+            if (!overlay) return;
+            if (window.AppMotion) AppMotion.setDialogState(overlay, false);
+            else overlay.classList.remove('active');
             if (type === 'add') {
                 document.getElementById('input-title').value = '';
                 document.getElementById('input-desc').value = '';
@@ -2715,7 +2732,7 @@
             } else if (step.action === 'add') {
                 actionEl.innerHTML = '<button class="btn btn-primary" onclick="closeModal(\'guide\');openModal(\'add\')">📷 开始添加</button>';
             } else if (step.action === 'map') {
-                actionEl.innerHTML = '<button class="btn btn-primary" onclick="closeModal(\'guide\');document.querySelector(\'.map-section\')?.scrollIntoView({behavior:\'smooth\'})">🗺️ 查看地图</button>';
+                actionEl.innerHTML = '<button class="btn btn-primary" onclick="closeModal(\'guide\');document.querySelector(\'.map-section\')?.scrollIntoView({behavior:window.AppMotion?.reduced ? \'instant\' : \'smooth\'})">🗺️ 查看地图</button>';
             }
             
             // Navigation
@@ -3809,7 +3826,14 @@
             return Date.now().toString(36) + Math.random().toString(36).substring(2);
         }
         function getModeName(mode) { return {travel:'旅行',food:'美食',love:'情侣'}[mode]||mode; }
-        function toast(msg) { const el=document.getElementById('toast'); el.textContent=msg; el.classList.add('show'); setTimeout(()=>el.classList.remove('show'),2500); }
+        let toastTimer;
+        function toast(msg) {
+            const el = document.getElementById('toast');
+            clearTimeout(toastTimer);
+            el.textContent = msg;
+            el.classList.add('show');
+            toastTimer = setTimeout(() => el.classList.remove('show'), 2500);
+        }
 
         // ========== Map API ==========
         function loadMapAPI() {

@@ -15,13 +15,15 @@ const ShareLinkModule = {
             document.body.appendChild(modal);
         }
         modal.innerHTML = this.renderShell();
-        modal.style.display = 'flex';
+        if (window.AppMotion) AppMotion.setDialogState(modal, true, { dismiss: () => this.close() });
+        else modal.classList.add('active');
         this.refreshList();
     },
 
     close() {
         const modal = document.getElementById('modal-share-link');
-        if (modal) modal.style.display = 'none';
+        if (window.AppMotion) AppMotion.setDialogState(modal, false);
+        else modal?.classList.remove('active');
     },
 
     renderShell() {
@@ -31,7 +33,7 @@ const ShareLinkModule = {
                     <div class="modal-title" style="display:flex;align-items:center;gap:8px">
                         <span>🔗</span><span>${t('shareTitle')}</span>
                     </div>
-                    <button class="modal-close" onclick="ShareLinkModule.close()">✕</button>
+                    <button class="modal-close" aria-label="关闭" onclick="ShareLinkModule.close()">✕</button>
                 </div>
                 <div class="modal-body" style="padding:16px 20px; overflow-y:auto;">
                     <div style="background:var(--bg-elevated);border-radius:var(--radius-sm);padding:14px 16px;margin-bottom:16px;">

@@ -116,6 +116,7 @@ const FoodWheel = {
     },
 
     open() {
+        this.stopSpin();
         let modal = document.getElementById('modal-food-wheel');
         if (!modal) {
             modal = document.createElement('div');
@@ -134,7 +135,7 @@ const FoodWheel = {
                         <span>🎲</span>
                         <span>今天吃什么？· 寻味轮盘</span>
                     </div>
-                    <button class="modal-close" onclick="FoodWheel.close()">✕</button>
+                    <button class="modal-close" aria-label="关闭" onclick="FoodWheel.close()">✕</button>
                 </div>
                 <div class="modal-body" style="padding: 24px 20px;">
                     <div style="font-size: 13px; color: var(--text-sec); margin-bottom: 16px;">
@@ -225,12 +226,20 @@ const FoodWheel = {
                 </div>
             </div>
         `;
-        modal.classList.add('active');
+        if (window.AppMotion) AppMotion.setDialogState(modal, true, { dismiss: () => this.close() });
+        else modal.classList.add('active');
     },
 
     close() {
         const modal = document.getElementById('modal-food-wheel');
-        if (modal) modal.classList.remove('active');
+        this.stopSpin();
+        if (window.AppMotion) AppMotion.setDialogState(modal, false);
+        else modal?.classList.remove('active');
+    },
+
+    stopSpin() {
+        clearTimeout(this.spinTimer);
+        this.isSpinning = false;
     },
 
     spin() {
@@ -247,8 +256,8 @@ const FoodWheel = {
         btn.textContent = '🎲 挑选美味中...';
 
         let count = 0;
-        const totalSpins = 25;
-        let speed = 60;
+        const totalSpins = 10;
+        let speed = 48;
 
         const rollStep = () => {
             const randomIndex = Math.floor(Math.random() * candidates.length);
@@ -257,9 +266,10 @@ const FoodWheel = {
             descEl.textContent = current.desc;
 
             count++;
-            if (count < totalSpins) {
-                speed += 12; // 逐渐减速
-                setTimeout(rollStep, speed);
+            const reduced = window.AppMotion?.reduced;
+            if (!reduced && count < totalSpins) {
+                speed += 11;
+                this.spinTimer = setTimeout(rollStep, speed);
             } else {
                 // 停稳！
                 this.isSpinning = false;
@@ -267,16 +277,15 @@ const FoodWheel = {
                 btn.textContent = '🔄 再摇一次';
 
                 // 礼花与高亮效果
-                if (typeof confetti === 'function') {
+                if (!reduced && typeof confetti === 'function') {
                     confetti({
-                        particleCount: 70,
-                        spread: 80,
+                        particleCount: 26,
+                        spread: 55,
                         origin: { y: 0.6 },
                         colors: ['#F59E0B', '#EF4444', '#10B981', '#3B82F6']
                     });
                 }
-                displayCard.style.transform = 'scale(1.05)';
-                setTimeout(() => { displayCard.style.transform = 'scale(1)'; }, 300);
+                if (!reduced) displayCard.animate([{ transform: 'scale(.985)' }, { transform: 'scale(1)' }], { duration: 240, easing: 'ease-out' });
                 toast(`🎉 命中美味：${nameEl.textContent}！`);
             }
         };

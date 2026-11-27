@@ -1,0 +1,43 @@
+/* 指南 · 暖光食间 */
+:root { --text-primary: var(--text); --text-secondary: var(--text-sec); --text-tertiary: var(--text-muted); --bg-white: var(--bg-card); }
+body { height: 100dvh; min-height: 100dvh; overflow: hidden; background: var(--bg); color: var(--text); }
+.header { height: calc(68px + env(safe-area-inset-top)); padding-top: env(safe-area-inset-top); background: var(--glass); border-bottom-color: var(--border); backdrop-filter: blur(22px); }
+.header-inner { max-width: 1100px; padding-inline: 20px; }
+.logo { color: var(--text); text-decoration: none; }
+.logo-text { font-family: var(--font-display); font-size: 21px; font-weight: 650; letter-spacing: -.03em; }
+.logo-text span { color: var(--primary); }
+.logo-icon { width: 32px; height: 32px; display: grid; place-items: center; border: 2px solid var(--primary); border-right-color: transparent; border-radius: 50%; font-size: 0; }
+.close-btn { width: 40px; height: 40px; display: grid; place-items: center; border-radius: 50%; background: var(--bg-subtle); color: var(--text-muted); text-decoration: none; }
+.progress-bar { top: calc(68px + env(safe-area-inset-top)); height: 2px; background: var(--border); }
+.progress-fill { background: var(--gradient); transition: width var(--duration) var(--ease-out); }
+.carousel-container { top: calc(68px + env(safe-area-inset-top)); bottom: calc(84px + env(safe-area-inset-bottom)); }
+.carousel-track { transition: transform var(--duration-slow) var(--ease-out); }
+.slide { padding: 30px 18px; background: transparent; }
+.slide-content { max-width: 660px; }
+.slide-icon { filter: none; animation: none; box-shadow: none; }
+.slide-title { color: var(--text); font-family: var(--font-display); font-size: clamp(30px, 6vw, 44px); font-weight: 600; letter-spacing: -.04em; }
+.slide-subtitle { color: var(--text-sec); line-height: 1.8; }
+.guide-card, .tip-card, .faq-item { border: 1px solid var(--border); border-radius: var(--radius); background: var(--bg-card); box-shadow: var(--shadow-xs); }
+.guide-card-header { color: var(--primary); background: var(--primary-soft); }
+.feature-item { border-bottom-color: var(--border); }
+.feature-icon { width: 40px; height: 40px; display: grid; place-items: center; border-radius: 14px; background: var(--bg-subtle); filter: grayscale(.25); }
+.feature-content h4, .guide-card-body h4 { color: var(--text); }
+.feature-content p, .guide-card-body p { color: var(--text-muted); }
+.bottom-nav { height: calc(84px + env(safe-area-inset-bottom)); padding: 12px max(20px, calc((100vw - 660px)/2)) calc(12px + env(safe-area-inset-bottom)); background: var(--glass); border-top-color: var(--border); backdrop-filter: blur(22px); }
+.nav-btn { min-height: 46px; border-radius: var(--radius-full); font-weight: 650; }
+.nav-btn-primary { background: var(--gradient); color: var(--on-primary); box-shadow: 0 8px 22px var(--glow); }
+.nav-btn-secondary { color: var(--text-sec); background: var(--bg-subtle); }
+.page-dot { width: 28px; height: 36px; padding: 0; border: 0; border-radius: var(--radius-full); background: transparent; position: relative; cursor: pointer; }
+.page-dot::before { content: ""; position: absolute; width: 6px; height: 6px; left: 11px; top: 15px; border-radius: 999px; background: var(--text-faint); transition: var(--transition); }
+.page-dot.active::before { width: 22px; left: 3px; background: var(--primary); }
+@media (max-width: 600px) {
+    .slide { padding: 22px 16px; }
+    .slide-content { max-width: 100%; }
+    .guide-card, .tip-card { border-radius: 20px; }
+    .bottom-nav { padding-inline: 14px; }
+    .nav-btn { padding-inline: 16px; }
+}
+@media (prefers-reduced-motion: reduce) {
+    .carousel-track { transition: none; }
+    .slide, .slide-content, .slide-icon { animation: none !important; }
+}

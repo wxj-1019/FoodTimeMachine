@@ -54,42 +54,20 @@ const AppIcons = {
         const inner = this.definitions[name] || this.definitions['compass'];
         const cls = `svg-icon ${extraClass}`.trim();
         const styleAttr = style ? ` style="${style}"` : '';
-        return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" class="${cls}"${styleAttr}>${inner}</svg>`;
+        return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" class="${cls}"${styleAttr} aria-hidden="true" focusable="false">${inner}</svg>`;
     },
 
-    // 渲染极具高级感与探索精神的纯矢量品牌徽标 (Compass Star & Mountain Horizon)
+    // 时间环与路线坐标：食光机专属品牌符号。
     getBrandLogo(size = 34) {
         return `
-        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 40 40" width="${size}" height="${size}" class="brand-logo-svg" style="display:inline-block;vertical-align:middle;border-radius:10px;filter:drop-shadow(0 4px 10px rgba(0,0,0,0.25));">
-            <defs>
-                <linearGradient id="fp-brand-bg" x1="0" y1="0" x2="40" y2="40" gradientUnits="userSpaceOnUse">
-                    <stop offset="0%" stop-color="#1A202C"/>
-                    <stop offset="100%" stop-color="#090C10"/>
-                </linearGradient>
-                <linearGradient id="fp-brand-stroke" x1="0" y1="0" x2="40" y2="40" gradientUnits="userSpaceOnUse">
-                    <stop offset="0%" stop-color="#F59E0B" stop-opacity="0.8"/>
-                    <stop offset="50%" stop-color="#0D9488" stop-opacity="0.4"/>
-                    <stop offset="100%" stop-color="#38BDF8" stop-opacity="0.6"/>
-                </linearGradient>
-                <linearGradient id="fp-peaks" x1="6" y1="20" x2="34" y2="28" gradientUnits="userSpaceOnUse">
-                    <stop offset="0%" stop-color="#0D9488"/>
-                    <stop offset="50%" stop-color="#14B8A6"/>
-                    <stop offset="100%" stop-color="#F59E0B"/>
-                </linearGradient>
-                <linearGradient id="fp-star" x1="24" y1="7" x2="32" y2="15" gradientUnits="userSpaceOnUse">
-                    <stop offset="0%" stop-color="#FBBF24"/>
-                    <stop offset="100%" stop-color="#D97706"/>
-                </linearGradient>
-            </defs>
-            <rect width="40" height="40" rx="10" fill="url(#fp-brand-bg)"/>
-            <rect width="38" height="38" x="1" y="1" rx="9" stroke="url(#fp-brand-stroke)" stroke-width="1.2" fill="none"/>
-            <path d="M4 27C12 25 24 29 36 26" stroke="rgba(255,255,255,0.08)" stroke-width="1.2" fill="none"/>
-            <path d="M4 31C14 30 26 33 36 31" stroke="rgba(255,255,255,0.05)" stroke-width="1" fill="none"/>
-            <polygon points="10,28 17,18 24,28" fill="rgba(13, 148, 136, 0.25)" stroke="#0D9488" stroke-width="1.4" stroke-linejoin="round"/>
-            <polygon points="17,28 26,14 34,28" fill="rgba(245, 158, 11, 0.15)" stroke="url(#fp-peaks)" stroke-width="1.8" stroke-linejoin="round"/>
-            <line x1="26" y1="14" x2="26" y2="28" stroke="rgba(245, 158, 11, 0.4)" stroke-width="1" stroke-dasharray="2 2"/>
-            <path d="M26 6.5 L27.2 10.5 L31.2 11.7 L27.2 12.9 L26 16.9 L24.8 12.9 L20.8 11.7 L24.8 10.5 Z" fill="url(#fp-star)"/>
-            <circle cx="26" cy="11.7" r="1" fill="#FFF"/>
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 40 40" width="${size}" height="${size}" class="brand-logo-svg" role="img" aria-label="食光机" style="display:inline-block;vertical-align:middle;border-radius:12px;filter:drop-shadow(0 5px 10px rgba(80,48,28,.14));">
+            <rect width="40" height="40" rx="12" fill="#F2E9DC"/>
+            <rect x="1" y="1" width="38" height="38" rx="11" fill="none" stroke="rgba(105,76,50,.12)"/>
+            <circle cx="20" cy="20" r="11.2" fill="none" stroke="#C46640" stroke-width="2.4" stroke-linecap="round" stroke-dasharray="47 23" transform="rotate(-62 20 20)"/>
+            <path d="M20 12.2v7.9l5.1 3.1" fill="none" stroke="#343A30" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+            <path d="M8.5 28.5c5.2-5.7 9.7 3.4 15.2-1.6 3.1-2.8 4.4-5.9 7.7-7.4" fill="none" stroke="#337767" stroke-width="1.7" stroke-linecap="round"/>
+            <circle cx="31.6" cy="19.4" r="2.5" fill="#337767" stroke="#F2E9DC" stroke-width="1.4"/>
+            <circle cx="20" cy="20" r="1.4" fill="#C46640"/>
         </svg>`;
     },
 

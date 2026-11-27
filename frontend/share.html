@@ -1,212 +1,157 @@
 <!DOCTYPE html>
-<html lang="zh-CN" data-theme="dark">
+<html lang="zh-CN" data-theme="light">
 <head>
     <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
     <meta name="robots" content="noindex">
-    <title>食光机分享 · 只读浏览</title>
+    <title>食光机分享 · 只读食光相册</title>
     <link rel="stylesheet" href="css/base.css">
     <link rel="stylesheet" href="css/components.css">
-    <style>
-        body {
-            min-height: 100vh;
-            background: linear-gradient(160deg, #0B0E14 0%, #151A24 100%);
-            color: var(--text-pri, #E2E8F0);
-            font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', sans-serif;
-            display: flex;
-            flex-direction: column;
-            align-items: center;
-            padding: 32px 16px 64px;
-        }
-        .share-wrap { width: 100%; max-width: 680px; }
-        .share-hero {
-            text-align: center;
-            margin-bottom: 28px;
-        }
-        .share-hero .logo {
-            font-size: 40px;
-            margin-bottom: 8px;
-        }
-        .share-hero h1 {
-            font-size: 22px;
-            font-weight: 800;
-            letter-spacing: 0.5px;
-        }
-        .share-hero p {
-            font-size: 13px;
-            color: var(--text-muted, #94A3B8);
-            margin-top: 6px;
-        }
-        .share-card {
-            background: rgba(21, 26, 36, 0.7);
-            border: 1px solid rgba(148, 163, 184, 0.15);
-            border-radius: 16px;
-            padding: 16px;
-            margin-bottom: 14px;
-            display: flex;
-            gap: 14px;
-        }
-        .share-card img.cover {
-            width: 84px;
-            height: 84px;
-            border-radius: 12px;
-            object-fit: cover;
-            flex-shrink: 0;
-            background: rgba(148,163,184,0.1);
-        }
-        .share-card .cover-fallback {
-            width: 84px; height: 84px; border-radius: 12px; flex-shrink: 0;
-            background: rgba(245, 158, 11, 0.12);
-            display: flex; align-items: center; justify-content: center; font-size: 32px;
-        }
-        .share-card .info { flex: 1; min-width: 0; }
-        .share-card .title { font-weight: 700; font-size: 15px; margin-bottom: 4px; }
-        .share-card .meta { font-size: 12px; color: var(--text-muted, #94A3B8); line-height: 1.7; }
-        .share-card .meta .amber { color: #F59E0B; font-weight: 700; }
-        .badge {
-            display: inline-block; font-size: 10px; font-weight: 700;
-            border-radius: 999px; padding: 2px 8px; margin-bottom: 6px;
-        }
-        .badge.food { background: rgba(245,158,11,0.15); color: #F59E0B; }
-        .badge.travel { background: rgba(59,130,246,0.15); color: #60A5FA; }
-        .badge.love { background: rgba(236,72,153,0.15); color: #F472B6; }
-        .pw-panel {
-            background: rgba(21,26,36,0.85);
-            border: 1px solid rgba(245,158,11,0.3);
-            border-radius: 16px;
-            padding: 28px 22px;
-            text-align: center;
-            max-width: 380px;
-            margin: 60px auto;
-        }
-        .pw-panel input {
-            width: 100%; padding: 12px 14px; border-radius: 10px;
-            border: 1px solid rgba(148,163,184,0.3);
-            background: rgba(11,14,20,0.6); color: #E2E8F0;
-            font-size: 14px; text-align: center; letter-spacing: 4px;
-            margin: 14px 0;
-            box-sizing: border-box;
-        }
-        .pw-panel button {
-            width: 100%; padding: 12px; border: none; border-radius: 10px;
-            background: linear-gradient(135deg, #F59E0B, #EF4444);
-            color: #fff; font-size: 14px; font-weight: 700; cursor: pointer;
-        }
-        .state-msg { text-align: center; color: var(--text-muted, #94A3B8); padding: 60px 0; font-size: 14px; }
-        .footer-note { text-align: center; font-size: 11px; color: rgba(148,163,184,0.5); margin-top: 40px; }
-    </style>
+    <link rel="stylesheet" href="css/design-system.css">
+    <link rel="stylesheet" href="css/share.css">
+    <script src="js/icons.js"></script>
+    <script src="js/motion.js"></script>
 </head>
-<body>
-    <div class="share-wrap">
-        <div class="share-hero">
-            <div class="logo">🧭</div>
-            <h1 id="page-title">食光机分享</h1>
-            <p id="page-subtitle">来自好友的精选足迹 · 只读浏览</p>
+<body class="share-body">
+    <main class="share-shell">
+        <nav class="share-nav" aria-label="分享页导航">
+            <a class="share-brand" href="index.html"><span data-icon="brand-logo" data-logo-size="32"></span><span>食光机</span></a>
+            <div style="display:flex;align-items:center;gap:8px">
+                <span class="readonly-pill">只读食光</span>
+                <button type="button" class="share-theme-btn" id="share-theme-btn" aria-label="切换明暗主题">☾</button>
+            </div>
+        </nav>
+        <header class="share-hero">
+            <span class="eyebrow">A SHARED FOOD TIME</span>
+            <h1 class="display-title" id="page-title">来自好友的食光</h1>
+            <p id="page-subtitle">照片、味道与地点，组成一份值得被温柔翻阅的记忆。</p>
+        </header>
+        <div id="content" aria-live="polite"><div class="share-state" role="status"><div class="share-state-inner"><div class="share-state-icon">◌</div><h2>正在翻开食光相册</h2><p>美好值得稍等片刻。</p></div></div></div>
+        <footer class="share-footer">由食光机 FoodTimeMachine 提供<br>无需登录，仅展示分享者选择的内容</footer>
+    </main>
+    <dialog class="share-gallery" id="share-gallery" aria-label="照片浏览">
+        <div class="gallery-stage">
+            <button type="button" class="gallery-close" id="gallery-close" aria-label="关闭照片">✕</button>
+            <button type="button" class="gallery-prev" id="gallery-prev" aria-label="上一张照片">←</button>
+            <img id="gallery-image" alt="">
+            <button type="button" class="gallery-next" id="gallery-next" aria-label="下一张照片">→</button>
+            <div class="gallery-caption" id="gallery-caption"></div>
         </div>
-        <div id="content"><div class="state-msg">⏳ 加载中...</div></div>
-        <div class="footer-note">由 食光机 FoodTimeMachine 提供 · 无需登录，仅展示分享者选择的内容</div>
-    </div>
-
+    </dialog>
     <script>
-        (function () {
+        (() => {
             const params = new URLSearchParams(location.search);
             const token = params.get('token') || (location.hash || '').replace('#', '');
             const content = document.getElementById('content');
+            const gallery = document.getElementById('share-gallery');
+            let records = [];
+            let galleryRecord = 0;
+            let galleryIndex = 0;
+            let sharePassword = '';
 
-            if (!token) {
-                content.innerHTML = '<div class="state-msg">❌ 缺少分享令牌</div>';
-                return;
+            const esc = value => String(value == null ? '' : value).replace(/[&<>"']/g,
+                char => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[char]));
+
+            function initTheme() {
+                const saved = localStorage.getItem('footprint_theme');
+                const theme = saved || (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light');
+                document.documentElement.dataset.theme = theme;
+                updateThemeButton();
+            }
+            function updateThemeButton() {
+                const dark = document.documentElement.dataset.theme === 'dark';
+                document.getElementById('share-theme-btn').textContent = dark ? '☀' : '☾';
+            }
+            document.getElementById('share-theme-btn').addEventListener('click', () => {
+                const next = document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark';
+                document.documentElement.dataset.theme = next;
+                localStorage.setItem('footprint_theme', next);
+                updateThemeButton();
+            });
+
+            function stateView(icon, title, description, retry = false) {
+                content.innerHTML = `<div class="share-state" role="status"><div class="share-state-inner"><div class="share-state-icon">${esc(icon)}</div><h2>${esc(title)}</h2><p>${esc(description)}</p>${retry ? '<button type="button" class="btn btn-primary" id="share-retry" style="margin-top:18px">重新加载</button>' : ''}</div></div>`;
+                if (retry) document.getElementById('share-retry').addEventListener('click', () => loadShare());
             }
 
-            function esc(s) {
-                return String(s == null ? '' : s).replace(/[&<>"']/g,
-                    c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+            function imageUrl(url) {
+                if (!sharePassword || url.includes('pw=')) return url;
+                return `${url}${url.includes('?') ? '&' : '?'}pw=${encodeURIComponent(sharePassword)}`;
             }
 
             function render(data) {
-                const records = data.records || [];
+                records = data.records || [];
                 const modeName = { food: '美食寻味', travel: '旅行探索', love: '专属回忆' };
-                document.getElementById('page-subtitle').textContent =
-                    `${data.owner_name || '好友'} 的${data.mode_filter && data.mode_filter !== 'all' ? modeName[data.mode_filter] || '' : ''}足迹 · 共 ${records.length} 条` + (data.high_score_only ? ' · 仅高分' : '');
-                if (!records.length) {
-                    content.innerHTML = '<div class="state-msg">📭 暂无可展示的足迹</div>';
-                    return;
-                }
-                content.innerHTML = records.map(r => {
-                    const badge = `<span class="badge ${esc(r.mode)}">${r.mode === 'food' ? '🍜 美食' : (r.mode === 'love' ? '💕 回忆' : '✈️ 旅行')}</span>`;
-                    const cover = (r.images && r.images[0])
-                        ? `<img class="cover" src="${esc(r.images[0])}" alt="" onerror="this.outerHTML='<div class=\\'cover-fallback\\'>🍽️</div>'">`
-                        : `<div class="cover-fallback">${r.mode === 'travel' ? '✈️' : '🍽️'}</div>`;
-                    const extraImgs = (r.images && r.images.length > 1) ? ` <span style="color:#94A3B8">📷 ${r.images.length}图</span>` : '';
-                    return `
-                        <div class="share-card">
-                            ${cover}
-                            <div class="info">
-                                ${badge}
-                                <div class="title">${esc(r.title)}</div>
-                                <div class="meta">
-                                    ${r.location ? `📍 ${esc(r.location)}<br>` : ''}
-                                    ${r.date ? `📅 ${esc(r.date)}` : ''}${extraImgs}
-                                    ${r.rating ? `<br><span class="amber">⭐ ${esc(r.rating)}${r.price ? ` · 人均¥${esc(r.price)}` : ''}</span>` : ''}
-                                </div>
-                            </div>
-                        </div>`;
-                }).join('');
+                document.getElementById('page-subtitle').textContent = `${data.owner_name || '好友'}的${modeName[data.mode_filter] || ''}食光 · 共 ${records.length} 条${data.high_score_only ? ' · 仅高分' : ''}`;
+                if (!records.length) { stateView('◇', '相册还是空的', '分享者暂时没有可展示的足迹。'); return; }
+                content.innerHTML = `<section class="share-album" aria-label="分享的足迹">${records.map((record, recordIndex) => {
+                    const images = record.images || [];
+                    const mode = modeName[record.mode] || '食光';
+                    const cover = images.length ? `<img src="${esc(imageUrl(images[0]))}" alt="${esc(record.title)}">` : `<div class="share-cover-fallback"><span data-icon="${record.mode === 'travel' ? 'compass' : 'utensils'}"></span></div>`;
+                    const thumbnails = images.length > 1 ? `<div class="share-thumbnails">${images.map((url, imageIndex) => `<button type="button" class="share-thumbnail" data-record="${recordIndex}" data-image="${imageIndex}" aria-label="查看第 ${imageIndex + 1} 张照片"><img src="${esc(imageUrl(url))}" alt=""></button>`).join('')}</div>` : '';
+                    return `<article class="share-card">
+                        <button type="button" class="share-cover" data-record="${recordIndex}" data-image="0" aria-label="浏览 ${esc(record.title)} 的照片">${cover}${images.length ? `<span class="share-photo-count">${images.length} 张照片</span>` : ''}</button>
+                        <div class="share-info"><span class="share-badge">${esc(mode)}</span><h2 class="share-title">${esc(record.title)}</h2>
+                            <div class="share-meta">${record.location ? `<span>${esc(record.location)}</span>` : ''}${record.date ? `<time>${esc(record.date)}</time>` : ''}${record.rating ? `<span class="share-rating">★ ${esc(record.rating)}${record.price ? ` · 人均 ¥${esc(record.price)}` : ''}</span>` : ''}</div>
+                            ${record.description ? `<p class="share-description">${esc(record.description)}</p>` : ''}${thumbnails}</div></article>`;
+                }).join('')}</section>`;
+                if (window.AppIcons) AppIcons.renderAll(content);
             }
 
-            function showPasswordPanel(msg) {
-                content.innerHTML = `
-                    <div class="pw-panel">
-                        <div style="font-size:28px">🔒</div>
-                        <div style="font-weight:700;margin-top:8px">此分享已加密</div>
-                        <div style="font-size:12px;color:#94A3B8;margin-top:4px">${esc(msg || '请输入分享密码')}</div>
-                        <input id="share-pw" type="password" placeholder="输入密码" maxlength="32">
-                        <button id="share-pw-btn">解锁浏览</button>
-                    </div>`;
-                document.getElementById('share-pw-btn').onclick = async () => {
-                    const pw = document.getElementById('share-pw').value;
-                    const btn = document.getElementById('share-pw-btn');
-                    btn.disabled = true; btn.textContent = '验证中...';
-                    try {
-                        const resp = await fetch(`/api/share/${encodeURIComponent(token)}`, {
-                            method: 'POST',
-                            headers: { 'Content-Type': 'application/json' },
-                            body: JSON.stringify({ password: pw })
-                        });
-                        if (resp.status === 200) {
-                            const data = await resp.json();
-                            // 密码追加到图片代理 URL，使带锁分享的图片可见
-                            data.records.forEach(r => {
-                                r.images = (r.images || []).map(u => u + '?pw=' + encodeURIComponent(pw));
-                            });
-                            render(data);
-                        } else if (resp.status === 401) {
-                            showPasswordPanel('密码错误，请重试');
-                        } else {
-                            content.innerHTML = '<div class="state-msg">❌ 分享不存在或已失效</div>';
-                        }
-                    } catch (e) {
-                        showPasswordPanel('网络异常，请重试');
-                    }
-                };
+            function showPasswordPanel(message = '') {
+                content.innerHTML = `<form class="password-panel" id="password-form"><div class="share-state-icon">⌁</div><h2 style="font-family:var(--font-display);margin-bottom:8px">这份食光已被珍藏</h2><p class="muted">输入分享密码，开启这本私人相册。</p><label class="form-label" for="share-pw">分享密码</label><input class="form-input" id="share-pw" type="password" maxlength="32" autocomplete="current-password" required><div class="password-error" id="password-error" role="alert">${esc(message)}</div><button class="btn btn-primary" id="share-pw-btn" type="submit">解锁食光</button></form>`;
+                const input = document.getElementById('share-pw');
+                input.focus();
+                document.getElementById('password-form').addEventListener('submit', event => {
+                    event.preventDefault();
+                    const button = document.getElementById('share-pw-btn');
+                    button.disabled = true;
+                    button.textContent = '正在解锁…';
+                    loadShare(input.value);
+                });
             }
 
-            fetch(`/api/share/${encodeURIComponent(token)}`, {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: '{}'
-            }).then(async resp => {
-                if (resp.status === 200) {
-                    render(await resp.json());
-                } else if (resp.status === 401) {
-                    const data = await resp.json().catch(() => ({}));
-                    showPasswordPanel(data.need_password ? '请输入分享密码' : '');
-                } else {
-                    content.innerHTML = '<div class="state-msg">❌ 分享不存在或已失效</div>';
-                }
-            }).catch(() => {
-                content.innerHTML = '<div class="state-msg">❌ 网络异常，请稍后重试</div>';
+            async function loadShare(password = '') {
+                try {
+                    const response = await fetch(`/api/share/${encodeURIComponent(token)}`, {
+                        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(password ? { password } : {})
+                    });
+                    if (response.status === 200) { sharePassword = password; render(await response.json()); return; }
+                    if (response.status === 401) { showPasswordPanel(password ? '密码不正确，请再试一次。' : ''); return; }
+                    stateView('○', '食光链接已失效', '它可能已被撤销或超过有效期。');
+                } catch (error) { stateView('↻', '暂时无法连接', '请检查网络后再试一次。', true); }
+            }
+
+            function updateGallery() {
+                const record = records[galleryRecord];
+                const images = record && record.images || [];
+                if (!images.length) return;
+                galleryIndex = (galleryIndex + images.length) % images.length;
+                const image = document.getElementById('gallery-image');
+                image.src = imageUrl(images[galleryIndex]);
+                image.alt = `${record.title} · 第 ${galleryIndex + 1} 张照片`;
+                document.getElementById('gallery-caption').textContent = `${record.title} · ${galleryIndex + 1} / ${images.length}`;
+            }
+            content.addEventListener('click', event => {
+                const button = event.target.closest('[data-record][data-image]');
+                if (!button) return;
+                galleryRecord = Number(button.dataset.record);
+                galleryIndex = Number(button.dataset.image);
+                updateGallery();
+                gallery.showModal();
             });
+            document.getElementById('gallery-close').addEventListener('click', () => gallery.close());
+            document.getElementById('gallery-prev').addEventListener('click', () => { galleryIndex -= 1; updateGallery(); });
+            document.getElementById('gallery-next').addEventListener('click', () => { galleryIndex += 1; updateGallery(); });
+            gallery.addEventListener('click', event => { if (event.target === gallery) gallery.close(); });
+            gallery.addEventListener('keydown', event => {
+                if (event.key === 'ArrowLeft') { galleryIndex -= 1; updateGallery(); }
+                if (event.key === 'ArrowRight') { galleryIndex += 1; updateGallery(); }
+            });
+
+            initTheme();
+            if (!token) stateView('!', '缺少分享令牌', '请确认链接是否完整。');
+            else loadShare();
         })();
     </script>
 </body>

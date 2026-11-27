@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="zh-CN" data-theme="dark">
+<html lang="zh-CN" data-theme="light">
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
@@ -634,6 +634,10 @@
             opacity: 1;
         }
     </style>
+    <link rel="stylesheet" href="css/base.css">
+    <link rel="stylesheet" href="css/design-system.css">
+    <link rel="stylesheet" href="css/admin.css">
+    <script src="js/motion.js" defer></script>
 </head>
 <body>
     <div class="ambient-bg">
@@ -647,51 +651,27 @@
             <div class="sidebar-header">
                 <div class="sidebar-logo">🧭</div>
                 <div>
-                    <div class="sidebar-title">足迹管理后台</div>
-                    <div class="sidebar-subtitle">Footprint Admin Suite</div>
+                    <div class="sidebar-title">食光机管理</div>
+                    <div class="sidebar-subtitle">FOOD TIME MACHINE</div>
                 </div>
             </div>
 
-            <nav class="sidebar-menu">
+            <nav class="sidebar-menu" aria-label="管理后台导航">
                 <div class="nav-group-title">仪表与排版</div>
-                <div class="nav-item active" onclick="switchTab('overview')">
-                    <span class="nav-icon">📊</span>
-                    <span>系统总览</span>
-                </div>
-                <div class="nav-item" onclick="switchTab('layout')">
-                    <span class="nav-icon">🎨</span>
-                    <span>前台排版与布局</span>
-                </div>
+                <button type="button" class="nav-item active" data-tab="overview" onclick="switchTab('overview')"><span class="nav-icon">◌</span><span>系统总览</span></button>
+                <button type="button" class="nav-item" data-tab="layout" onclick="switchTab('layout')"><span class="nav-icon">▦</span><span>前台排版与布局</span></button>
 
                 <div class="nav-group-title">内容与数据</div>
-                <div class="nav-item" onclick="switchTab('footprints')">
-                    <span class="nav-icon">📸</span>
-                    <span>足迹记录管理</span>
-                </div>
-                <div class="nav-item" onclick="switchTab('love-features')">
-                    <span class="nav-icon">💑</span>
-                    <span>情侣回忆与数据</span>
-                </div>
+                <button type="button" class="nav-item" data-tab="footprints" onclick="switchTab('footprints')"><span class="nav-icon">▧</span><span>足迹记录管理</span></button>
+                <button type="button" class="nav-item" data-tab="love-features" onclick="switchTab('love-features')"><span class="nav-icon">♡</span><span>情侣回忆与数据</span></button>
 
                 <div class="nav-group-title">后端与连接脚手架</div>
-                <div class="nav-item" onclick="switchTab('database')">
-                    <span class="nav-icon">🗄️</span>
-                    <span>数据库脚手架</span>
-                </div>
-                <div class="nav-item" onclick="switchTab('storage')">
-                    <span class="nav-icon">☁️</span>
-                    <span>图床与对象存储</span>
-                </div>
-                <div class="nav-item" onclick="switchTab('wechat')">
-                    <span class="nav-icon">📱</span>
-                    <span>微信小程序支持</span>
-                </div>
+                <button type="button" class="nav-item" data-tab="database" onclick="switchTab('database')"><span class="nav-icon">◉</span><span>数据库脚手架</span></button>
+                <button type="button" class="nav-item" data-tab="storage" onclick="switchTab('storage')"><span class="nav-icon">☁</span><span>图床与对象存储</span></button>
+                <button type="button" class="nav-item" data-tab="wechat" onclick="switchTab('wechat')"><span class="nav-icon">▣</span><span>微信小程序支持</span></button>
 
                 <div class="nav-group-title">系统与偏好</div>
-                <div class="nav-item" onclick="switchTab('settings')">
-                    <span class="nav-icon">⚙️</span>
-                    <span>偏好与系统设置</span>
-                </div>
+                <button type="button" class="nav-item" data-tab="settings" onclick="switchTab('settings')"><span class="nav-icon">⚙</span><span>偏好与系统设置</span></button>
             </nav>
 
             <div class="sidebar-footer">
@@ -712,7 +692,7 @@
                     <span>系统总览</span>
                 </div>
                 <div class="navbar-actions">
-                    <button class="btn btn-ghost btn-sm" onclick="location.href='index.html'" target="_blank">
+                    <button class="btn btn-ghost btn-sm" onclick="location.href='index.html'">
                         <span>🏠</span><span>访问前台首页</span>
                     </button>
                     <button class="btn btn-ghost btn-sm" onclick="toggleTheme()" id="theme-btn">🌙</button>
@@ -1543,11 +1523,12 @@
         }
 
         function toggleTheme() {
-            const current = document.documentElement.getAttribute('data-theme') || 'dark';
+            const current = document.documentElement.getAttribute('data-theme') || 'light';
             const next = current === 'dark' ? 'light' : 'dark';
             document.documentElement.setAttribute('data-theme', next);
-            localStorage.setItem('theme', next);
-            document.getElementById('theme-btn').textContent = next === 'dark' ? '🌙' : '☀️';
+            localStorage.setItem('footprint_theme', next);
+            document.getElementById('theme-btn').textContent = next === 'dark' ? '☀' : '☾';
+            document.getElementById('theme-btn').setAttribute('aria-label', next === 'dark' ? '切换到浅色模式' : '切换到深色模式');
         }
 
         function logout() {
@@ -1560,24 +1541,29 @@
         function switchTab(tabKey) {
             adminState.activeTab = tabKey;
             document.querySelectorAll('.nav-item').forEach(el => {
-                const clickAttr = el.getAttribute('onclick') || '';
-                el.classList.toggle('active', clickAttr.includes(`'${tabKey}'`));
+                const active = el.dataset.tab === tabKey;
+                el.classList.toggle('active', active);
+                if (active) el.setAttribute('aria-current', 'page');
+                else el.removeAttribute('aria-current');
             });
             document.querySelectorAll('.tab-panel').forEach(el => {
                 el.classList.toggle('active', el.id === `tab-${tabKey}`);
             });
 
             const titles = {
-                overview: '📊 系统总览',
-                layout: '🎨 前台排版与布局配置',
-                footprints: '📸 足迹内容管理',
-                'love-features': '💑 情侣回忆与扩展数据',
-                database: '🗄️ 数据库引擎脚手架',
-                storage: '☁️ 图床与对象存储平台',
-                wechat: '📱 微信小程序对接与管理',
-                settings: '⚙️ 偏好与系统设置'
+                overview: '系统总览',
+                layout: '前台排版与布局',
+                footprints: '足迹内容管理',
+                'love-features': '情侣回忆与扩展数据',
+                database: '数据库引擎',
+                storage: '图床与对象存储',
+                wechat: '微信小程序',
+                settings: '偏好与系统设置'
             };
-            document.getElementById('page-header-title').innerHTML = titles[tabKey] || '管理后台';
+            document.getElementById('page-header-title').textContent = titles[tabKey] || '管理后台';
+            const url = new URL(location.href);
+            url.searchParams.set('tab', tabKey);
+            history.replaceState(null, '', url);
 
             // Lazy fetch data for tabs
             if (tabKey === 'footprints') loadFootprints();
@@ -2440,9 +2426,9 @@
         // ========== Initialization ==========
         async function initAdmin() {
             if (!checkAuth()) return;
-            const theme = localStorage.getItem('theme') || 'dark';
+            const theme = localStorage.getItem('footprint_theme') || localStorage.getItem('theme') || 'light';
             document.documentElement.setAttribute('data-theme', theme);
-            document.getElementById('theme-btn').textContent = theme === 'dark' ? '🌙' : '☀️';
+            document.getElementById('theme-btn').textContent = theme === 'dark' ? '☀' : '☾';
 
             await loadOverviewData();
             await loadLayoutConfig();

@@ -1,16 +1,23 @@
 // Service Worker for PWA
-const CACHE_NAME = 'footprint-v10';
+const CACHE_NAME = 'footprint-v15-interaction-motion';
 const APP_SHELL = [
     './',
     './index.html',
     './settings.html',
+    './admin.html',
     './guide.html',
     './share.html',
+    './features.js',
     './manifest.json',
     './css/base.css',
     './css/components.css',
     './css/couple.css',
     './css/map.css',
+    './css/design-system.css',
+    './css/home.css',
+    './css/admin.css',
+    './css/share.css',
+    './css/guide.css',
     './js/api.js',
     './js/state.js',
     './js/ui.js',
@@ -32,9 +39,15 @@ const APP_SHELL = [
     './js/packing-list.js',
     './js/love-capsule.js',
     './js/icons.js',
+    './js/motion.js',
     './icons/icon-192.svg',
     './icons/icon-512.svg',
-    './icons/shortcut-add.svg'
+    './icons/shortcut-add.svg',
+    './assets/demo/xian-city-wall.webp',
+    './assets/demo/hangzhou-west-lake.webp',
+    './assets/demo/chengdu-hotpot.webp',
+    './assets/demo/guilin-li-river.webp',
+    './assets/demo/xiamen-gulangyu-sunset.webp'
 ];
 
 self.addEventListener('install', event => {

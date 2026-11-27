@@ -1,10 +1,9 @@
-<svg width="512" height="512" viewBox="0 0 512 512" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Footprint">
-  <defs>
-    <linearGradient id="g" x1="64" y1="64" x2="448" y2="448" gradientUnits="userSpaceOnUse">
-      <stop stop-color="#FF2442"/>
-      <stop offset="1" stop-color="#3B82F6"/>
-    </linearGradient>
-  </defs>
-  <rect width="512" height="512" rx="92" fill="url(#g)"/>
-  <path fill="#fff" d="M256 80c-66 0-120 54-120 120 0 90 120 232 120 232s120-142 120-232c0-66-54-120-120-120Zm0 168a48 48 0 1 1 0-96 48 48 0 0 1 0 96Z"/>
+<svg width="512" height="512" viewBox="0 0 512 512" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="食光机">
+  <rect width="512" height="512" rx="116" fill="#F2E9DC"/>
+  <rect x="13" y="13" width="486" height="486" rx="105" fill="none" stroke="#DFD2C0" stroke-width="3"/>
+  <circle cx="256" cy="256" r="144" fill="none" stroke="#C46640" stroke-width="32" stroke-linecap="round" stroke-dasharray="603 301" transform="rotate(-62 256 256)"/>
+  <path d="M256 155v101l67 40" fill="none" stroke="#343A30" stroke-width="24" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M107 365c67-72 125 43 195-21 40-35 56-75 99-93" fill="none" stroke="#337767" stroke-width="22" stroke-linecap="round"/>
+  <circle cx="403" cy="248" r="32" fill="#337767" stroke="#F2E9DC" stroke-width="18"/>
+  <circle cx="256" cy="256" r="19" fill="#C46640"/>
 </svg>

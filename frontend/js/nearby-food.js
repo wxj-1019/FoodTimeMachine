@@ -22,14 +22,16 @@ const NearbyFood = {
             document.body.appendChild(modal);
         }
         modal.innerHTML = this.renderShell();
-        modal.style.display = 'flex';
+        if (window.AppMotion) AppMotion.setDialogState(modal, true, { dismiss: () => this.close() });
+        else modal.classList.add('active');
         // 首次打开自动定位；定位失败回退地图中心
         this.locate();
     },
 
     close() {
         const modal = document.getElementById('modal-nearby-food');
-        if (modal) modal.style.display = 'none';
+        if (window.AppMotion) AppMotion.setDialogState(modal, false);
+        else modal?.classList.remove('active');
     },
 
     renderShell() {
@@ -40,7 +42,7 @@ const NearbyFood = {
                         <span>📍</span>
                         <span>${t('nearbyTitle')}</span>
                     </div>
-                    <button class="modal-close" onclick="NearbyFood.close()">✕</button>
+                    <button class="modal-close" aria-label="关闭" onclick="NearbyFood.close()">✕</button>
                 </div>
                 <div class="modal-body" style="padding: 16px 20px; overflow-y: auto; flex: 1;">
                     <!-- 定位与筛选控制条 -->
@@ -241,7 +243,7 @@ const NearbyFood = {
         this.close();
         // 滚动到地图区块并缩放定位
         const mapEl = document.getElementById('footprint-map');
-        if (mapEl) mapEl.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        if (mapEl) mapEl.scrollIntoView({ behavior: window.AppMotion?.reduced ? 'instant' : 'smooth', block: 'center' });
         const map = this.getActiveMap();
         if (map) {
             map.flyTo([poi.latitude, poi.longitude], 15, { duration: 1.2 });
