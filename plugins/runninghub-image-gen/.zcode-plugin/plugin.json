@@ -1,0 +1,10 @@
+{
+  "name": "runninghub-image-gen",
+  "version": "0.1.0",
+  "description": "Generate and download images through RunningHub text-to-image models.",
+  "author": {
+    "name": "FoodTimeMachine"
+  },
+  "mcpServers": "./.mcp.json",
+  "skills": "./skills"
+}

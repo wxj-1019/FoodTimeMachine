@@ -1,0 +1,19 @@
+{
+  "name": "dev-foodtimemachine-local",
+  "plugins": [
+    {
+      "name": "runninghub-image-gen",
+      "source": "./runninghub-image-gen",
+      "version": "0.1.0",
+      "description": "Generate and download images through RunningHub text-to-image models.",
+      "displayName": "RunningHub Image Generation",
+      "displayName_i18n": {
+        "zh-CN": "RunningHub 图片生成"
+      },
+      "description_i18n": {
+        "zh-CN": "通过 RunningHub 文生图模型生成并下载图片的 MCP 工具"
+      },
+      "category": "utilities"
+    }
+  ]
+}
