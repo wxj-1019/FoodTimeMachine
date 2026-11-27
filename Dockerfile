@@ -5,9 +5,9 @@ FROM python:3.11-slim AS builder
 
 WORKDIR /app
 
-# 安装依赖
+# 安装依赖（镜像同时包含可选 PostgreSQL 驱动，SQLite 使用方式不变）
 COPY requirements.txt .
-RUN pip install --no-cache-dir --user -r requirements.txt
+RUN pip install --no-cache-dir --user -r requirements.txt psycopg2-binary==2.9.9
 
 # ==================== 运行阶段 ====================
 FROM python:3.11-slim

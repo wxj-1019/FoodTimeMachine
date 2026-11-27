@@ -99,6 +99,8 @@ def pair_couple():
     # 开启双人配对空间
     space_id = f"space_{uuid.uuid4().hex[:12]}"
     space = store.bind_couple_space(inviter_id, current_user_id, space_id)
+    if space.get('_conflict'):
+        return jsonify({'error': space.get('error', '配对状态已变化，请刷新后重试')}), 400
 
     inviter_user = store.get_user_by_id(inviter_id) or {}
     partner_info = {

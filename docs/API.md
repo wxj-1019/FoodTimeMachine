@@ -919,8 +919,14 @@
 | TENCENT_MAP_KEY | 腾讯地图API Key | - |
 | BING_MAP_KEY | 必应地图API Key | - |
 | MAP_PROVIDER | 默认地图服务: amap/baidu/tencent/bing | amap |
-| DB_TYPE | 数据库类型 | sqlite |
-| DB_NAME | 数据库名称 | footprint.db |
+| DB_TYPE | 数据库类型：sqlite/postgres/json | sqlite |
+| DB_NAME | SQLite 文件路径，或 PostgreSQL 数据库名 | footprint.db / foodtime_machine |
+| DB_HOST | PostgreSQL 主机 | localhost |
+| DB_PORT | PostgreSQL 端口 | 5432 |
+| DB_USER | PostgreSQL 用户 | - |
+| DB_PASSWORD | PostgreSQL 密码 | - |
+| DB_CONNECT_TIMEOUT | PostgreSQL 连接超时（秒） | 10 |
+| DB_SSLMODE | PostgreSQL TLS 模式（公网建议 require/verify-full） | prefer |
 | STORAGE_PROVIDER | 存储提供商 | local |
 | FLASK_ENV | 运行环境 | production |
 | FOOTPRINT_CONFIG_FILE | 设置页运行时配置文件 | backend/runtime_config.json |

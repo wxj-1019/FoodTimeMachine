@@ -16,6 +16,17 @@ from backend.helpers import (
 records_bp = Blueprint('records', __name__)
 
 
+def _record_conflict_response(result):
+    """将存储层的 owner/OCC 冲突转换为稳定的 409 响应。"""
+    if result.get('_owner_conflict'):
+        return jsonify({'error': '记录 ID 已被占用，请更换 ID 后重试', 'code': 409}), 409
+    return jsonify({
+        'error': '记录版本冲突：该记录已被其他设备修改',
+        'code': 409,
+        'current_revision': result.get('_current_revision')
+    }), 409
+
+
 @records_bp.route('/api/records', methods=['GET'])
 @login_required
 def get_records():
@@ -82,10 +93,14 @@ def create_record():
     # 幂等性保障：如果该用户的此记录已存在（例如网络丢响应后的重试），则执行幂等更新并返回 200
     existing = store.get(record_id, owner_id)
     if existing:
-        store.update(record_id, record, owner_id)
+        result = store.update(record_id, record, owner_id)
+        if result and result.get('_conflict'):
+            return _record_conflict_response(result)
         return jsonify(record), 200
 
-    store.create(record, owner_id)
+    result = store.create(record, owner_id)
+    if result and result.get('_conflict'):
+        return _record_conflict_response(result)
     return jsonify(record), 201
 
 
@@ -119,9 +134,11 @@ def import_records():
             continue
         record = normalize_record_payload(item)
         if store.get(record['id'], owner_id):
-            store.update(record['id'], record, owner_id)
+            result = store.update(record['id'], record, owner_id)
         else:
-            store.create(record, owner_id)
+            result = store.create(record, owner_id)
+        if result and result.get('_conflict'):
+            return _record_conflict_response(result)
         imported.append(record)
 
     return jsonify({
@@ -172,11 +189,7 @@ def update_record(record_id):
     record['updatedAt'] = datetime.now().isoformat()
     result = store.update(record_id, record, owner_id)
     if result and result.get('_conflict'):
-        return jsonify({
-            'error': '记录版本冲突：该记录已被其他设备修改',
-            'code': 409,
-            'current_revision': result.get('_current_revision')
-        }), 409
+        return _record_conflict_response(result)
     
     return jsonify(record)
 

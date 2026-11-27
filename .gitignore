@@ -70,6 +70,12 @@ tmp/
 temp/
 *.tmp
 
+# Generated image source outputs (selected WebP assets live under frontend/assets)
+output/
+
+# ZCode local session artifacts
+.zcode/
+
 # Backup files
 *.bak
 *.backup

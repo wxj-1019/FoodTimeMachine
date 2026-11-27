@@ -8,6 +8,7 @@ import os
 import json
 import threading
 import uuid
+from contextlib import contextmanager
 from datetime import datetime
 from typing import Optional, List, Dict, Any
 
@@ -28,6 +29,8 @@ DB_CONFIG = {
     'name': os.environ.get('DB_NAME', os.path.join(os.path.dirname(__file__), 'footprint.db')),
     'user': os.environ.get('DB_USER', ''),
     'password': os.environ.get('DB_PASSWORD', ''),
+    'connect_timeout': int(os.environ.get('DB_CONNECT_TIMEOUT', '10')),
+    'sslmode': os.environ.get('DB_SSLMODE', 'prefer'),
 }
 
 
@@ -1317,7 +1320,26 @@ class SQLiteRecordStore(RecordStore):
 
 
 class PostgresRecordStore(RecordStore):
-    """PostgreSQL 记录存储，归一化模式，支持用户和费用管理。"""
+    """PostgreSQL 记录存储。建表、迁移与业务写入均使用显式事务。"""
+
+    _SCHEMA_LOCK_ID = 841197706
+    _RECORD_COLUMNS = """
+        id, mode, title, description, location, latitude, longitude, date,
+        rating, price, tags, metadata, images, owner_id, revision,
+        created_at, updated_at
+    """
+    _USER_COLUMNS = """
+        id, username, password_hash, expires_at, partner_id, couple_space_id,
+        is_admin, created_at
+    """
+    _EXPENSE_COLUMNS = """
+        id, record_id, mode, category, amount, currency, description, date,
+        owner_id, created_at
+    """
+    _SHARE_COLUMNS = """
+        token, owner_id, mode_filter, high_score_only, password_hash, revoked,
+        created_at, expires_at
+    """
 
     def __init__(self, config: Dict[str, Any]):
         self.config = config
@@ -1325,275 +1347,413 @@ class PostgresRecordStore(RecordStore):
 
     def _connect(self):
         import psycopg2
-        return psycopg2.connect(
-            host=self.config['host'],
-            port=self.config['port'],
-            database=self.config['name'],
-            user=self.config['user'],
-            password=self.config['password']
+        from psycopg2.extras import RealDictCursor
+
+        options = {
+            'host': self.config['host'],
+            'port': self.config['port'],
+            'database': self.config['name'],
+            'user': self.config['user'],
+            'password': self.config['password'],
+            'connect_timeout': int(self.config.get('connect_timeout', 10)),
+            'application_name': 'foodtime-machine',
+            'cursor_factory': RealDictCursor,
+        }
+        if self.config.get('sslmode'):
+            options['sslmode'] = self.config['sslmode']
+        return psycopg2.connect(**options)
+
+    @contextmanager
+    def _connection(self):
+        """提交/回滚后始终关闭连接，避免 psycopg2 上下文管理器只管事务不管连接。"""
+        conn = self._connect()
+        try:
+            with conn:
+                with conn.cursor() as cursor:
+                    yield cursor
+        finally:
+            conn.close()
+
+    @staticmethod
+    def _iso(value):
+        if value is None:
+            return None
+        return value.isoformat() if hasattr(value, 'isoformat') else str(value)
+
+    @staticmethod
+    def _json_value(value, default):
+        if value is None:
+            return default
+        if isinstance(value, str):
+            try:
+                return json.loads(value)
+            except (TypeError, ValueError):
+                return default
+        return value
+
+    def _table_exists(self, cursor, table: str) -> bool:
+        cursor.execute("""
+            SELECT 1 FROM information_schema.tables
+            WHERE table_schema = current_schema() AND table_name = %s
+        """, (table,))
+        return cursor.fetchone() is not None
+
+    def _column_exists(self, cursor, table: str, column: str) -> bool:
+        cursor.execute("""
+            SELECT 1 FROM information_schema.columns
+            WHERE table_schema = current_schema()
+              AND table_name = %s AND column_name = %s
+        """, (table, column))
+        return cursor.fetchone() is not None
+
+    def _ensure_column(self, cursor, table: str, column: str, definition: str) -> bool:
+        """幂等补列，返回本次是否新增。表名和定义仅使用类内固定值。"""
+        from psycopg2 import sql
+
+        if self._column_exists(cursor, table, column):
+            return False
+        cursor.execute(sql.SQL("ALTER TABLE {table} ADD COLUMN {column} {definition}").format(
+            table=sql.Identifier(table),
+            column=sql.Identifier(column),
+            definition=sql.SQL(definition),
+        ))
+        return True
+
+    def _ensure_record_columns(self, cursor) -> None:
+        columns = (
+            ('mode', "TEXT NOT NULL DEFAULT 'travel'"),
+            ('title', "TEXT NOT NULL DEFAULT ''"),
+            ('description', "TEXT DEFAULT ''"),
+            ('location', 'TEXT'),
+            ('latitude', 'DOUBLE PRECISION'),
+            ('longitude', 'DOUBLE PRECISION'),
+            ('date', 'DATE'),
+            ('rating', 'INTEGER'),
+            ('price', 'REAL'),
+            ('tags', "JSONB NOT NULL DEFAULT '[]'::jsonb"),
+            ('metadata', "JSONB NOT NULL DEFAULT '{}'::jsonb"),
+            ('images', "JSONB NOT NULL DEFAULT '[]'::jsonb"),
+            ('owner_id', "TEXT NOT NULL DEFAULT ''"),
+            ('revision', 'INTEGER NOT NULL DEFAULT 1'),
+            ('created_at', 'TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP'),
+            ('updated_at', 'TIMESTAMP'),
         )
+        for column, definition in columns:
+            self._ensure_column(cursor, 'records', column, definition)
 
     # ---- Migration from old payload schema ----
-    def _migrate_from_payload(self):
-        """Migrate from old payload-based schema to normalized schema."""
-        conn = None
-        try:
-            conn = self._connect()
-            with conn.cursor() as cursor:
-                cursor.execute(
-                    "SELECT column_name FROM information_schema.columns WHERE table_name = %s AND column_name = %s",
-                    ('records', 'payload')
-                )
-                if not cursor.fetchone():
-                    conn.close()
-                    return
-                cursor.execute("SELECT id, payload FROM records")
-                rows = cursor.fetchall()
-                if not rows:
-                    cursor.execute("DROP TABLE IF EXISTS records")
-                    conn.commit()
-                    conn.close()
-                    return
-                from psycopg2.extras import Json
-                records_data = []
-                for row in rows:
-                    payload = row[1] if isinstance(row[1], dict) else json.loads(row[1])
-                    records_data.append((
-                        row[0],
-                        payload.get('mode', 'travel'),
-                        payload.get('title', ''),
-                        payload.get('description', ''),
-                        payload.get('location'),
-                        payload.get('latitude'),
-                        payload.get('longitude'),
-                        payload.get('date'),
-                        payload.get('rating'),
-                        payload.get('price'),
-                        Json(payload.get('tags', [])),
-                        Json(payload.get('metadata', {})),
-                        Json(payload.get('images', [])),
-                        payload.get('createdAt') or payload.get('created_at') or datetime.now().isoformat(),
-                        payload.get('updatedAt') or payload.get('updated_at')
-                    ))
-                cursor.execute("DROP TABLE records")
-                cursor.execute("""
-                    CREATE TABLE records (
-                        id TEXT PRIMARY KEY,
-                        mode TEXT NOT NULL,
-                        title TEXT NOT NULL,
-                        description TEXT DEFAULT '',
-                        location TEXT,
-                        latitude DOUBLE PRECISION,
-                        longitude DOUBLE PRECISION,
-                        date DATE,
-                        rating INTEGER,
-                        price REAL,
-                        tags JSONB DEFAULT '[]',
-                        metadata JSONB DEFAULT '{}',
-                        images JSONB DEFAULT '[]',
-                        created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-                        updated_at TIMESTAMP
-                    )
-                """)
-                cursor.executemany("""
-                    INSERT INTO records (id, mode, title, description, location, latitude, longitude, date, rating, price, tags, metadata, images, created_at, updated_at)
-                    VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
-                """, records_data)
-                cursor.execute("CREATE INDEX IF NOT EXISTS idx_records_mode ON records(mode)")
-                cursor.execute("CREATE INDEX IF NOT EXISTS idx_records_date ON records(date)")
-                cursor.execute("CREATE INDEX IF NOT EXISTS idx_records_location ON records(latitude, longitude)")
-                conn.commit()
-        except Exception:
-            if conn:
-                try:
-                    conn.rollback()
-                except Exception:
-                    pass
-        finally:
-            if conn:
-                conn.close()
+    def _migrate_from_payload(self, cursor) -> None:
+        """原地展开旧 payload 列；任何异常都会回滚整次 schema 初始化。"""
+        from psycopg2.extras import Json
+
+        if not self._table_exists(cursor, 'records') or not self._column_exists(cursor, 'records', 'payload'):
+            return
+
+        self._ensure_record_columns(cursor)
+        cursor.execute('SELECT id, payload FROM records')
+        rows = cursor.fetchall()
+        for row in rows:
+            payload = self._json_value(row['payload'], None)
+            if not isinstance(payload, dict):
+                raise ValueError(f"记录 {row['id']} 的 payload 不是有效 JSON 对象")
+            metadata = payload.get('metadata')
+            if not isinstance(metadata, dict):
+                metadata = {}
+            tags = payload.get('tags')
+            images = payload.get('images')
+            cursor.execute("""
+                UPDATE records SET
+                    mode = %s, title = %s, description = %s, location = %s,
+                    latitude = %s, longitude = %s, date = %s, rating = %s,
+                    price = %s, tags = %s, metadata = %s, images = %s,
+                    owner_id = %s, revision = %s, created_at = %s, updated_at = %s
+                WHERE id = %s
+            """, (
+                payload.get('mode') or 'travel',
+                payload.get('title') or '',
+                payload.get('description') or '',
+                payload.get('location'),
+                payload.get('latitude'),
+                payload.get('longitude'),
+                payload.get('date') or None,
+                payload.get('rating'),
+                payload.get('price'),
+                Json(tags if isinstance(tags, list) else []),
+                Json(metadata),
+                Json(images if isinstance(images, list) else []),
+                payload.get('owner_id') or payload.get('ownerId') or '',
+                int(payload.get('revision') or 1),
+                payload.get('createdAt') or payload.get('created_at') or datetime.now().isoformat(),
+                payload.get('updatedAt') or payload.get('updated_at') or None,
+                row['id'],
+            ))
+        cursor.execute('ALTER TABLE records DROP COLUMN payload')
 
     # ---- Table initialization ----
     def _init_tables(self):
-        self._migrate_from_payload()
-        with self._connect() as conn:
-            with conn.cursor() as cursor:
-                cursor.execute("""
-                    CREATE TABLE IF NOT EXISTS records (
-                        id TEXT PRIMARY KEY,
-                        mode TEXT NOT NULL,
-                        title TEXT NOT NULL,
-                        description TEXT DEFAULT '',
-                        location TEXT,
-                        latitude DOUBLE PRECISION,
-                        longitude DOUBLE PRECISION,
-                        date DATE,
-                        rating INTEGER,
-                        price REAL,
-                        tags JSONB DEFAULT '[]',
-                        metadata JSONB DEFAULT '{}',
-                        images JSONB DEFAULT '[]',
-                        created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-                        updated_at TIMESTAMP
-                    );
-                    CREATE INDEX IF NOT EXISTS idx_records_mode ON records(mode);
-                    CREATE INDEX IF NOT EXISTS idx_records_date ON records(date);
-                    CREATE INDEX IF NOT EXISTS idx_records_location ON records(latitude, longitude);
-                """)
-            conn.commit()
-        self._init_users_table()
-        self._init_expenses_table()
-        self._init_features_table()
+        with self._connection() as cursor:
+            # 多 worker 同时启动时，串行执行兼容迁移；锁随事务结束自动释放。
+            cursor.execute('SELECT pg_advisory_xact_lock(%s)', (self._SCHEMA_LOCK_ID,))
+            self._migrate_from_payload(cursor)
 
-    def _init_users_table(self):
-        """Create users table for authentication."""
-        with self._connect() as conn:
-            with conn.cursor() as cursor:
+            cursor.execute("""
+                CREATE TABLE IF NOT EXISTS records (
+                    id TEXT PRIMARY KEY,
+                    mode TEXT NOT NULL DEFAULT 'travel',
+                    title TEXT NOT NULL DEFAULT '',
+                    description TEXT DEFAULT '',
+                    location TEXT,
+                    latitude DOUBLE PRECISION,
+                    longitude DOUBLE PRECISION,
+                    date DATE,
+                    rating INTEGER,
+                    price REAL,
+                    tags JSONB NOT NULL DEFAULT '[]'::jsonb,
+                    metadata JSONB NOT NULL DEFAULT '{}'::jsonb,
+                    images JSONB NOT NULL DEFAULT '[]'::jsonb,
+                    owner_id TEXT NOT NULL DEFAULT '',
+                    revision INTEGER NOT NULL DEFAULT 1,
+                    created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                    updated_at TIMESTAMP
+                )
+            """)
+            cursor.execute("""
+                CREATE TABLE IF NOT EXISTS users (
+                    id TEXT PRIMARY KEY,
+                    username TEXT UNIQUE NOT NULL,
+                    password_hash TEXT NOT NULL,
+                    expires_at TEXT,
+                    partner_id TEXT NOT NULL DEFAULT '',
+                    couple_space_id TEXT NOT NULL DEFAULT '',
+                    is_admin INTEGER NOT NULL DEFAULT 0,
+                    created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
+                )
+            """)
+            cursor.execute("""
+                CREATE TABLE IF NOT EXISTS expenses (
+                    id TEXT PRIMARY KEY,
+                    record_id TEXT,
+                    mode TEXT DEFAULT 'travel',
+                    category TEXT DEFAULT '其他',
+                    amount REAL NOT NULL,
+                    currency TEXT DEFAULT 'CNY',
+                    description TEXT DEFAULT '',
+                    date DATE,
+                    owner_id TEXT NOT NULL DEFAULT '',
+                    created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                    FOREIGN KEY (record_id) REFERENCES records(id) ON DELETE SET NULL
+                )
+            """)
+            cursor.execute("""
+                CREATE TABLE IF NOT EXISTS user_features (
+                    id TEXT PRIMARY KEY,
+                    owner_id TEXT NOT NULL,
+                    feature_key TEXT NOT NULL,
+                    data_json JSONB NOT NULL,
+                    updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                    UNIQUE(owner_id, feature_key)
+                )
+            """)
+            cursor.execute("""
+                CREATE TABLE IF NOT EXISTS couple_invites (
+                    code TEXT PRIMARY KEY,
+                    owner_id TEXT NOT NULL,
+                    created_at TEXT NOT NULL,
+                    expires_at TEXT NOT NULL
+                )
+            """)
+            cursor.execute("""
+                CREATE TABLE IF NOT EXISTS couple_spaces (
+                    id TEXT PRIMARY KEY,
+                    user_a_id TEXT NOT NULL,
+                    user_b_id TEXT NOT NULL,
+                    created_at TEXT NOT NULL
+                )
+            """)
+            cursor.execute("""
+                CREATE TABLE IF NOT EXISTS media_assets (
+                    filename TEXT PRIMARY KEY,
+                    owner_id TEXT NOT NULL,
+                    created_at TEXT NOT NULL
+                )
+            """)
+            cursor.execute("""
+                CREATE TABLE IF NOT EXISTS share_links (
+                    token TEXT PRIMARY KEY,
+                    owner_id TEXT NOT NULL,
+                    mode_filter TEXT NOT NULL DEFAULT 'all',
+                    high_score_only INTEGER NOT NULL DEFAULT 0,
+                    password_hash TEXT,
+                    revoked INTEGER NOT NULL DEFAULT 0,
+                    created_at TEXT NOT NULL,
+                    expires_at TEXT
+                )
+            """)
+
+            self._ensure_record_columns(cursor)
+            self._ensure_column(cursor, 'users', 'expires_at', 'TEXT')
+            self._ensure_column(cursor, 'users', 'partner_id', "TEXT NOT NULL DEFAULT ''")
+            self._ensure_column(cursor, 'users', 'couple_space_id', "TEXT NOT NULL DEFAULT ''")
+            admin_added = self._ensure_column(cursor, 'users', 'is_admin', 'INTEGER NOT NULL DEFAULT 0')
+            if admin_added:
                 cursor.execute("""
-                    CREATE TABLE IF NOT EXISTS users (
-                        id TEXT PRIMARY KEY,
-                        username TEXT UNIQUE NOT NULL,
-                        password_hash TEXT NOT NULL,
-                        created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+                    UPDATE users SET is_admin = 1
+                    WHERE id = (
+                        SELECT id FROM users ORDER BY created_at ASC, id ASC LIMIT 1
                     )
                 """)
-            conn.commit()
+            self._ensure_column(cursor, 'expenses', 'owner_id', "TEXT NOT NULL DEFAULT ''")
 
-    def _init_expenses_table(self):
-        """Create expenses table."""
-        with self._connect() as conn:
-            with conn.cursor() as cursor:
-                cursor.execute("""
-                    CREATE TABLE IF NOT EXISTS expenses (
-                        id TEXT PRIMARY KEY,
-                        record_id TEXT,
-                        mode TEXT DEFAULT 'travel',
-                        category TEXT DEFAULT '其他',
-                        amount REAL NOT NULL,
-                        currency TEXT DEFAULT 'CNY',
-                        description TEXT DEFAULT '',
-                        date DATE,
-                        created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-                        FOREIGN KEY (record_id) REFERENCES records(id) ON DELETE SET NULL
-                    )
-                """)
-            conn.commit()
-
-    def _init_features_table(self):
-        """Create user features table."""
-        with self._connect() as conn:
-            with conn.cursor() as cursor:
-                cursor.execute("""
-                    CREATE TABLE IF NOT EXISTS user_features (
-                        id TEXT PRIMARY KEY,
-                        owner_id TEXT NOT NULL,
-                        feature_key TEXT NOT NULL,
-                        data_json JSONB NOT NULL,
-                        updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-                        UNIQUE(owner_id, feature_key)
-                    );
-                    CREATE INDEX IF NOT EXISTS idx_features_owner ON user_features(owner_id);
-                """)
-            conn.commit()
+            for statement in (
+                'CREATE INDEX IF NOT EXISTS idx_records_mode ON records(mode)',
+                'CREATE INDEX IF NOT EXISTS idx_records_date ON records(date)',
+                'CREATE INDEX IF NOT EXISTS idx_records_location ON records(latitude, longitude)',
+                'CREATE INDEX IF NOT EXISTS idx_records_owner_date ON records(owner_id, date DESC, created_at DESC)',
+                'CREATE INDEX IF NOT EXISTS idx_expenses_owner_date ON expenses(owner_id, date DESC, created_at DESC)',
+                'CREATE INDEX IF NOT EXISTS idx_features_owner ON user_features(owner_id)',
+                'CREATE INDEX IF NOT EXISTS idx_couple_invites_owner ON couple_invites(owner_id)',
+                'CREATE INDEX IF NOT EXISTS idx_couple_spaces_users ON couple_spaces(user_a_id, user_b_id)',
+                'CREATE INDEX IF NOT EXISTS idx_media_assets_owner ON media_assets(owner_id)',
+                'CREATE INDEX IF NOT EXISTS idx_share_links_owner ON share_links(owner_id, revoked, created_at DESC)',
+            ):
+                cursor.execute(statement)
 
     # ---- Record helpers ----
     def _row_to_record(self, row) -> Dict[str, Any]:
-        tags = row[10]
-        metadata = row[11]
-        images = row[12]
-        meta = metadata if isinstance(metadata, dict) else (json.loads(metadata) if metadata else {})
+        metadata = self._json_value(row.get('metadata'), {})
+        if not isinstance(metadata, dict):
+            metadata = {}
+        tags = self._json_value(row.get('tags'), [])
+        images = self._json_value(row.get('images'), [])
         return {
-            'id': row[0],
-            'mode': row[1],
-            'is_couple': meta.get('is_couple', False) or row[1] == 'love',
-            'title': row[2],
-            'description': row[3] or '',
-            'location': row[4],
-            'latitude': row[5],
-            'longitude': row[6],
-            'date': str(row[7]) if row[7] else None,
-            'rating': row[8],
-            'price': row[9],
-            'tags': tags if isinstance(tags, list) else (json.loads(tags) if tags else []),
-            'metadata': meta,
-            'images': images if isinstance(images, list) else (json.loads(images) if images else []),
-            'createdAt': row[13].isoformat() if hasattr(row[13], 'isoformat') else str(row[13]),
-            'updatedAt': row[14].isoformat() if row[14] and hasattr(row[14], 'isoformat') else str(row[14]) if row[14] else None,
+            'id': row['id'],
+            'mode': row['mode'],
+            'is_couple': metadata.get('is_couple', False) or row['mode'] == 'love',
+            'title': row['title'],
+            'description': row.get('description') or '',
+            'location': row.get('location'),
+            'latitude': row.get('latitude'),
+            'longitude': row.get('longitude'),
+            'date': self._iso(row.get('date')),
+            'rating': row.get('rating'),
+            'price': row.get('price'),
+            'tags': tags if isinstance(tags, list) else [],
+            'metadata': metadata,
+            'images': images if isinstance(images, list) else [],
+            'revision': row.get('revision') or 1,
+            'createdAt': self._iso(row.get('created_at')),
+            'updatedAt': self._iso(row.get('updated_at')),
         }
+
+    @staticmethod
+    def _record_conflict(record: dict, current_revision: int, owner_conflict: bool = False) -> dict:
+        conflict = dict(record)
+        conflict['_conflict'] = True
+        conflict['_current_revision'] = current_revision
+        if owner_conflict:
+            conflict['_owner_conflict'] = True
+        return conflict
 
     def _upsert(self, record: Dict[str, Any], owner_id: str = None) -> Dict[str, Any]:
         from psycopg2.extras import Json
+
         tags = record.get('tags', [])
         metadata = record.get('metadata', {})
         images = record.get('images', [])
         created_at = record.get('createdAt') or record.get('created_at') or datetime.now().isoformat()
         updated_at = record.get('updatedAt') or record.get('updated_at') or datetime.now().isoformat()
         owner = owner_id or record.get('owner_id') or ''
-        with self._connect() as conn:
-            with conn.cursor() as cursor:
+        expected_rev = record.get('revision')
+        values = (
+            record.get('mode', 'travel'),
+            record.get('title', ''),
+            record.get('description', ''),
+            record.get('location'),
+            record.get('latitude'),
+            record.get('longitude'),
+            record.get('date') or None,
+            record.get('rating'),
+            record.get('price'),
+            Json(tags),
+            Json(metadata),
+            Json(images),
+        )
+
+        with self._connection() as cursor:
+            cursor.execute(
+                'SELECT owner_id, revision FROM records WHERE id = %s FOR UPDATE',
+                (record['id'],),
+            )
+            existing = cursor.fetchone()
+
+            if existing is None:
+                record['revision'] = 1
                 cursor.execute("""
-                    INSERT INTO records (id, mode, title, description, location, latitude, longitude, date, rating, price, tags, metadata, images, owner_id, created_at, updated_at)
-                    VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
-                    ON CONFLICT(id) DO UPDATE SET
-                        mode=EXCLUDED.mode,
-                        title=EXCLUDED.title,
-                        description=EXCLUDED.description,
-                        location=EXCLUDED.location,
-                        latitude=EXCLUDED.latitude,
-                        longitude=EXCLUDED.longitude,
-                        date=EXCLUDED.date,
-                        rating=EXCLUDED.rating,
-                        price=EXCLUDED.price,
-                        tags=EXCLUDED.tags,
-                        metadata=EXCLUDED.metadata,
-                        images=EXCLUDED.images,
-                        updated_at=EXCLUDED.updated_at
-                """, (
-                    record['id'],
-                    record.get('mode', 'travel'),
-                    record.get('title', ''),
-                    record.get('description', ''),
-                    record.get('location'),
-                    record.get('latitude'),
-                    record.get('longitude'),
-                    record.get('date'),
-                    record.get('rating'),
-                    record.get('price'),
-                    Json(tags),
-                    Json(metadata),
-                    Json(images),
-                    owner,
-                    created_at,
-                    updated_at
-                ))
-            conn.commit()
+                    INSERT INTO records (
+                        id, mode, title, description, location, latitude, longitude,
+                        date, rating, price, tags, metadata, images, owner_id,
+                        revision, created_at, updated_at
+                    ) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, 1, %s, %s)
+                    ON CONFLICT(id) DO NOTHING
+                    RETURNING id
+                """, (record['id'],) + values + (owner, created_at, updated_at))
+                if cursor.fetchone():
+                    return record
+
+                # 并发的同 ID INSERT 已提交：锁定后按既有记录重新校验 owner/revision。
+                cursor.execute(
+                    'SELECT owner_id, revision FROM records WHERE id = %s FOR UPDATE',
+                    (record['id'],),
+                )
+                existing = cursor.fetchone()
+
+            stored_owner = existing.get('owner_id') or ''
+            current_rev = existing.get('revision') or 1
+            if stored_owner not in ('', owner):
+                return self._record_conflict(record, current_rev, owner_conflict=True)
+
+            if expected_rev is not None:
+                try:
+                    expected_rev = int(expected_rev)
+                except (TypeError, ValueError):
+                    return self._record_conflict(record, current_rev)
+                if expected_rev < current_rev:
+                    return self._record_conflict(record, current_rev)
+
+            new_rev = current_rev + 1
+            record['revision'] = new_rev
+            cursor.execute("""
+                UPDATE records SET
+                    mode = %s, title = %s, description = %s, location = %s,
+                    latitude = %s, longitude = %s, date = %s, rating = %s,
+                    price = %s, tags = %s, metadata = %s, images = %s,
+                    owner_id = %s, revision = %s, updated_at = %s
+                WHERE id = %s
+            """, values + (stored_owner or owner, new_rev, updated_at, record['id']))
         return record
 
     # ---- CRUD ----
     def list(self, mode: str = None, owner_id: str = None) -> List[Dict[str, Any]]:
-        with self._connect() as conn:
-            with conn.cursor() as cursor:
-                if mode:
-                    cursor.execute(
-                        "SELECT id, mode, title, description, location, latitude, longitude, date, rating, price, tags, metadata, images, owner_id, created_at, updated_at FROM records WHERE mode = %s AND (owner_id = %s OR owner_id = '') ORDER BY date DESC, created_at DESC",
-                        (mode, owner_id or '')
-                    )
-                else:
-                    cursor.execute(
-                        "SELECT id, mode, title, description, location, latitude, longitude, date, rating, price, tags, metadata, images, owner_id, created_at, updated_at FROM records WHERE owner_id = %s OR owner_id = '' ORDER BY date DESC, created_at DESC",
-                        (owner_id or '',)
-                    )
-                rows = cursor.fetchall()
+        owner = owner_id or ''
+        query = f'SELECT {self._RECORD_COLUMNS} FROM records WHERE (owner_id = %s OR owner_id = %s)'
+        params = [owner, '']
+        if mode:
+            query += ' AND mode = %s'
+            params.append(mode)
+        query += ' ORDER BY date DESC NULLS LAST, created_at DESC NULLS LAST'
+        with self._connection() as cursor:
+            cursor.execute(query, tuple(params))
+            rows = cursor.fetchall()
         return [self._row_to_record(row) for row in rows]
 
     def get(self, record_id: str, owner_id: str = None) -> Optional[Dict[str, Any]]:
-        with self._connect() as conn:
-            with conn.cursor() as cursor:
-                cursor.execute(
-                    "SELECT id, mode, title, description, location, latitude, longitude, date, rating, price, tags, metadata, images, owner_id, created_at, updated_at FROM records WHERE id = %s AND (owner_id = %s OR owner_id = '')",
-                    (record_id, owner_id or '')
-                )
-                row = cursor.fetchone()
+        with self._connection() as cursor:
+            cursor.execute(
+                f'SELECT {self._RECORD_COLUMNS} FROM records '
+                'WHERE id = %s AND (owner_id = %s OR owner_id = %s)',
+                (record_id, owner_id or '', ''),
+            )
+            row = cursor.fetchone()
         return self._row_to_record(row) if row else None
 
     def create(self, record: Dict[str, Any], owner_id: str = None) -> Dict[str, Any]:
@@ -1602,247 +1762,517 @@ class PostgresRecordStore(RecordStore):
     def update(self, record_id: str, record: Dict[str, Any], owner_id: str = None) -> Optional[Dict[str, Any]]:
         if not self.get(record_id, owner_id):
             return None
+        record['id'] = record_id
         return self._upsert(record, owner_id)
 
     def delete(self, record_id: str, owner_id: str = None) -> Optional[Dict[str, Any]]:
-        record = self.get(record_id, owner_id)
-        if not record:
-            return None
-        with self._connect() as conn:
-            with conn.cursor() as cursor:
-                cursor.execute("DELETE FROM records WHERE id = %s", (record_id,))
-            conn.commit()
-        return record
+        with self._connection() as cursor:
+            cursor.execute(
+                f'SELECT {self._RECORD_COLUMNS} FROM records '
+                'WHERE id = %s AND (owner_id = %s OR owner_id = %s) FOR UPDATE',
+                (record_id, owner_id or '', ''),
+            )
+            row = cursor.fetchone()
+            if not row:
+                return None
+            cursor.execute(
+                'DELETE FROM records WHERE id = %s AND (owner_id = %s OR owner_id = %s)',
+                (record_id, owner_id or '', ''),
+            )
+        return self._row_to_record(row)
 
     # ---- Expenses ----
+    def _row_to_expense(self, row) -> Dict[str, Any]:
+        return {
+            'id': row['id'],
+            'record_id': row.get('record_id'),
+            'mode': row.get('mode'),
+            'category': row.get('category'),
+            'amount': float(row['amount']),
+            'currency': row.get('currency'),
+            'description': row.get('description') or '',
+            'date': self._iso(row.get('date')),
+            'owner_id': row.get('owner_id') or '',
+            'created_at': self._iso(row.get('created_at')),
+        }
+
     def list_expenses(self, record_id: str = None, owner_id: str = None) -> list:
-        with self._connect() as conn:
-            with conn.cursor() as cursor:
-                if record_id:
-                    cursor.execute(
-                        "SELECT id, record_id, mode, category, amount, currency, description, date, owner_id, created_at FROM expenses WHERE record_id = %s AND (owner_id = %s OR owner_id = '') ORDER BY date DESC, created_at DESC",
-                        (record_id, owner_id or '')
-                    )
-                else:
-                    cursor.execute(
-                        "SELECT id, record_id, mode, category, amount, currency, description, date, owner_id, created_at FROM expenses WHERE owner_id = %s OR owner_id = '' ORDER BY date DESC, created_at DESC",
-                        (owner_id or '',)
-                    )
-                rows = cursor.fetchall()
-        return [{'id': r[0], 'record_id': r[1], 'mode': r[2], 'category': r[3], 'amount': float(r[4]), 'currency': r[5], 'description': r[6], 'date': str(r[7]) if r[7] else None, 'owner_id': r[8], 'created_at': r[9].isoformat() if hasattr(r[9], 'isoformat') else str(r[9])} for r in rows]
+        query = (
+            f'SELECT {self._EXPENSE_COLUMNS} FROM expenses '
+            'WHERE (owner_id = %s OR owner_id = %s)'
+        )
+        params = [owner_id or '', '']
+        if record_id:
+            query += ' AND record_id = %s'
+            params.append(record_id)
+        query += ' ORDER BY date DESC NULLS LAST, created_at DESC NULLS LAST'
+        with self._connection() as cursor:
+            cursor.execute(query, tuple(params))
+            rows = cursor.fetchall()
+        return [self._row_to_expense(row) for row in rows]
 
     def create_expense(self, expense: dict, owner_id: str = None) -> dict:
         expense.setdefault('id', str(uuid.uuid4()))
         expense.setdefault('created_at', datetime.now().isoformat())
         owner = owner_id or expense.get('owner_id') or ''
-        with self._connect() as conn:
-            with conn.cursor() as cursor:
-                cursor.execute("""
-                    INSERT INTO expenses (id, record_id, mode, category, amount, currency, description, date, owner_id, created_at)
-                    VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
-                """, (
-                    expense['id'],
-                    expense.get('record_id'),
-                    expense.get('mode', 'travel'),
-                    expense.get('category', '其他'),
-                    expense['amount'],
-                    expense.get('currency', 'CNY'),
-                    expense.get('description', ''),
-                    expense.get('date'),
-                    owner,
-                    expense['created_at']
-                ))
-            conn.commit()
+        with self._connection() as cursor:
+            cursor.execute("""
+                INSERT INTO expenses (
+                    id, record_id, mode, category, amount, currency,
+                    description, date, owner_id, created_at
+                ) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+            """, (
+                expense['id'],
+                expense.get('record_id'),
+                expense.get('mode', 'travel'),
+                expense.get('category', '其他'),
+                expense['amount'],
+                expense.get('currency', 'CNY'),
+                expense.get('description', ''),
+                expense.get('date') or None,
+                owner,
+                expense['created_at'],
+            ))
         return expense
 
     def update_expense(self, expense_id: str, expense: dict, owner_id: str = None) -> Optional[dict]:
-        with self._connect() as conn:
-            with conn.cursor() as cursor:
-                cursor.execute("SELECT id FROM expenses WHERE id = %s AND (owner_id = %s OR owner_id = '')", (expense_id, owner_id or ''))
-                if not cursor.fetchone():
-                    return None
-                cursor.execute("""
-                    UPDATE expenses SET record_id=%s, mode=%s, category=%s, amount=%s, currency=%s, description=%s, date=%s
-                    WHERE id=%s
-                """, (
-                    expense.get('record_id'),
-                    expense.get('mode', 'travel'),
-                    expense.get('category', '其他'),
-                    expense['amount'],
-                    expense.get('currency', 'CNY'),
-                    expense.get('description', ''),
-                    expense.get('date'),
-                    expense_id
-                ))
-            conn.commit()
-        return self._get_expense_by_id(expense_id, owner_id)
+        owner_filter = (expense_id, owner_id or '', '')
+        with self._connection() as cursor:
+            cursor.execute(
+                'SELECT id FROM expenses WHERE id = %s AND (owner_id = %s OR owner_id = %s) FOR UPDATE',
+                owner_filter,
+            )
+            if not cursor.fetchone():
+                return None
+            cursor.execute("""
+                UPDATE expenses SET
+                    record_id = %s, mode = %s, category = %s, amount = %s,
+                    currency = %s, description = %s, date = %s
+                WHERE id = %s AND (owner_id = %s OR owner_id = %s)
+            """, (
+                expense.get('record_id'),
+                expense.get('mode', 'travel'),
+                expense.get('category', '其他'),
+                expense['amount'],
+                expense.get('currency', 'CNY'),
+                expense.get('description', ''),
+                expense.get('date') or None,
+            ) + owner_filter)
+            cursor.execute(
+                f'SELECT {self._EXPENSE_COLUMNS} FROM expenses WHERE id = %s',
+                (expense_id,),
+            )
+            row = cursor.fetchone()
+        return self._row_to_expense(row) if row else None
 
     def delete_expense(self, expense_id: str, owner_id: str = None) -> Optional[dict]:
-        expense = self._get_expense_by_id(expense_id, owner_id)
-        if not expense:
-            return None
-        with self._connect() as conn:
-            with conn.cursor() as cursor:
-                cursor.execute("DELETE FROM expenses WHERE id = %s", (expense_id,))
-            conn.commit()
-        return expense
+        owner_filter = (expense_id, owner_id or '', '')
+        with self._connection() as cursor:
+            cursor.execute(
+                f'SELECT {self._EXPENSE_COLUMNS} FROM expenses '
+                'WHERE id = %s AND (owner_id = %s OR owner_id = %s) FOR UPDATE',
+                owner_filter,
+            )
+            row = cursor.fetchone()
+            if not row:
+                return None
+            cursor.execute(
+                'DELETE FROM expenses WHERE id = %s AND (owner_id = %s OR owner_id = %s)',
+                owner_filter,
+            )
+        return self._row_to_expense(row)
 
     def _get_expense_by_id(self, expense_id: str, owner_id: str = None) -> Optional[dict]:
-        with self._connect() as conn:
-            with conn.cursor() as cursor:
-                cursor.execute("SELECT * FROM expenses WHERE id = %s AND (owner_id = %s OR owner_id = '')", (expense_id, owner_id or ''))
-                row = cursor.fetchone()
-        if not row:
-            return None
-        return {'id': row[0], 'record_id': row[1], 'mode': row[2], 'category': row[3], 'amount': float(row[4]), 'currency': row[5], 'description': row[6], 'date': str(row[7]) if row[7] else None, 'owner_id': row[8], 'created_at': row[9].isoformat() if hasattr(row[9], 'isoformat') else str(row[9])}
+        with self._connection() as cursor:
+            cursor.execute(
+                f'SELECT {self._EXPENSE_COLUMNS} FROM expenses '
+                'WHERE id = %s AND (owner_id = %s OR owner_id = %s)',
+                (expense_id, owner_id or '', ''),
+            )
+            row = cursor.fetchone()
+        return self._row_to_expense(row) if row else None
 
     def get_expense_stats(self, owner_id: str = None) -> dict:
-        with self._connect() as conn:
-            with conn.cursor() as cursor:
-                cursor.execute("SELECT COUNT(*), COALESCE(SUM(amount), 0) FROM expenses WHERE owner_id = %s OR owner_id = ''", (owner_id or '',))
-                total = cursor.fetchone()
-                cursor.execute("SELECT category, COUNT(*), COALESCE(SUM(amount), 0) FROM expenses WHERE owner_id = %s OR owner_id = '' GROUP BY category ORDER BY SUM(amount) DESC", (owner_id or '',))
-                by_category = cursor.fetchall()
-                cursor.execute("SELECT mode, COUNT(*), COALESCE(SUM(amount), 0) FROM expenses WHERE owner_id = %s OR owner_id = '' GROUP BY mode ORDER BY SUM(amount) DESC", (owner_id or '',))
-                by_mode = cursor.fetchall()
+        owner_filter = (owner_id or '', '')
+        with self._connection() as cursor:
+            cursor.execute(
+                'SELECT COUNT(*) AS count, COALESCE(SUM(amount), 0) AS amount '
+                'FROM expenses WHERE owner_id = %s OR owner_id = %s',
+                owner_filter,
+            )
+            total = cursor.fetchone()
+            cursor.execute(
+                'SELECT category, COUNT(*) AS count, COALESCE(SUM(amount), 0) AS amount '
+                'FROM expenses WHERE owner_id = %s OR owner_id = %s '
+                'GROUP BY category ORDER BY amount DESC',
+                owner_filter,
+            )
+            by_category = cursor.fetchall()
+            cursor.execute(
+                'SELECT mode, COUNT(*) AS count, COALESCE(SUM(amount), 0) AS amount '
+                'FROM expenses WHERE owner_id = %s OR owner_id = %s '
+                'GROUP BY mode ORDER BY amount DESC',
+                owner_filter,
+            )
+            by_mode = cursor.fetchall()
         return {
-            'total_count': total[0],
-            'total_amount': float(total[1]),
-            'by_category': [{'category': r[0], 'count': r[1], 'amount': float(r[2])} for r in by_category],
-            'by_mode': [{'mode': r[0], 'count': r[1], 'amount': float(r[2])} for r in by_mode],
+            'total_count': total['count'],
+            'total_amount': float(total['amount']),
+            'by_category': [
+                {'category': row['category'], 'count': row['count'], 'amount': float(row['amount'])}
+                for row in by_category
+            ],
+            'by_mode': [
+                {'mode': row['mode'], 'count': row['count'], 'amount': float(row['amount'])}
+                for row in by_mode
+            ],
         }
 
     # ---- Users ----
+    def _row_to_user(self, row) -> Dict[str, Any]:
+        return {
+            'id': row['id'],
+            'username': row['username'],
+            'password_hash': row['password_hash'],
+            'expires_at': row.get('expires_at'),
+            'partner_id': row.get('partner_id') or '',
+            'couple_space_id': row.get('couple_space_id') or '',
+            'is_admin': int(bool(row.get('is_admin'))),
+            'created_at': self._iso(row.get('created_at')),
+        }
+
     def create_user(self, user_id: str, username: str, password_hash: str, expires_at: str = None) -> dict:
         created_at = datetime.now().isoformat()
-        with self._connect() as conn:
-            with conn.cursor() as cursor:
-                cursor.execute("SELECT COUNT(*) FROM users")
-                count = cursor.fetchone()[0]
+        with self._connection() as cursor:
+            # 注册是低频操作；表锁让“首个用户”判定与无主数据认领保持原子性。
+            cursor.execute('LOCK TABLE users IN EXCLUSIVE MODE')
+            cursor.execute('SELECT COUNT(*) AS count FROM users')
+            count = cursor.fetchone()['count']
+            is_admin = 1 if (count == 0 or username in _env_admin_usernames()) else 0
+            cursor.execute("""
+                INSERT INTO users (
+                    id, username, password_hash, expires_at, created_at, is_admin
+                ) VALUES (%s, %s, %s, %s, %s, %s)
+            """, (user_id, username, password_hash, expires_at, created_at, is_admin))
+            if count == 0:
                 cursor.execute(
-                    "INSERT INTO users (id, username, password_hash, expires_at, created_at) VALUES (%s, %s, %s, %s, %s)",
-                    (user_id, username, password_hash, expires_at, created_at)
+                    "UPDATE records SET owner_id = %s WHERE owner_id = '' OR owner_id IS NULL",
+                    (user_id,),
                 )
-                if count == 0:
-                    cursor.execute("UPDATE records SET owner_id = %s WHERE owner_id = '' OR owner_id IS NULL", (user_id,))
-                    cursor.execute("UPDATE expenses SET owner_id = %s WHERE owner_id = '' OR owner_id IS NULL", (user_id,))
-            conn.commit()
-        return {'id': user_id, 'username': username, 'password_hash': password_hash, 'expires_at': expires_at, 'created_at': created_at}
+                cursor.execute(
+                    "UPDATE expenses SET owner_id = %s WHERE owner_id = '' OR owner_id IS NULL",
+                    (user_id,),
+                )
+        return {
+            'id': user_id,
+            'username': username,
+            'password_hash': password_hash,
+            'expires_at': expires_at,
+            'partner_id': '',
+            'couple_space_id': '',
+            'created_at': created_at,
+            'is_admin': is_admin,
+        }
 
     def get_user_by_username(self, username: str) -> Optional[dict]:
-        with self._connect() as conn:
-            with conn.cursor() as cursor:
-                cursor.execute("SELECT * FROM users WHERE username = %s", (username,))
-                row = cursor.fetchone()
-        if not row:
-            return None
-        return {'id': row[0], 'username': row[1], 'password_hash': row[2], 'expires_at': row[3], 'created_at': row[4].isoformat() if hasattr(row[4], 'isoformat') else str(row[4])}
+        with self._connection() as cursor:
+            cursor.execute(
+                f'SELECT {self._USER_COLUMNS} FROM users WHERE username = %s',
+                (username,),
+            )
+            row = cursor.fetchone()
+        return self._row_to_user(row) if row else None
 
     def get_user_by_id(self, user_id: str) -> Optional[dict]:
-        with self._connect() as conn:
-            with conn.cursor() as cursor:
-                cursor.execute("SELECT * FROM users WHERE id = %s", (user_id,))
-                row = cursor.fetchone()
-        if not row:
-            return None
-        return {'id': row[0], 'username': row[1], 'password_hash': row[2], 'expires_at': row[3], 'created_at': row[4].isoformat() if hasattr(row[4], 'isoformat') else str(row[4])}
+        with self._connection() as cursor:
+            cursor.execute(
+                f'SELECT {self._USER_COLUMNS} FROM users WHERE id = %s',
+                (user_id,),
+            )
+            row = cursor.fetchone()
+        return self._row_to_user(row) if row else None
 
     def claim_orphan_data(self, user_id: str) -> None:
-        with self._connect() as conn:
-            with conn.cursor() as cursor:
-                cursor.execute("UPDATE records SET owner_id = %s WHERE owner_id = '' OR owner_id IS NULL", (user_id,))
-                cursor.execute("UPDATE expenses SET owner_id = %s WHERE owner_id = '' OR owner_id IS NULL", (user_id,))
-            conn.commit()
+        with self._connection() as cursor:
+            cursor.execute(
+                "UPDATE records SET owner_id = %s WHERE owner_id = '' OR owner_id IS NULL",
+                (user_id,),
+            )
+            cursor.execute(
+                "UPDATE expenses SET owner_id = %s WHERE owner_id = '' OR owner_id IS NULL",
+                (user_id,),
+            )
 
     # ---- User Features ----
     def get_user_features(self, owner_id: str) -> Dict[str, Any]:
-        with self._connect() as conn:
-            with conn.cursor() as cursor:
-                cursor.execute(
-                    "SELECT feature_key, data_json FROM user_features WHERE owner_id = %s",
-                    (owner_id,)
-                )
-                rows = cursor.fetchall()
-                result = {}
-                for row in rows:
-                    data = row[1]
-                    if isinstance(data, str):
-                        try:
-                            data = json.loads(data)
-                        except Exception:
-                            pass
-                    result[row[0]] = data
-                return result
+        with self._connection() as cursor:
+            cursor.execute(
+                'SELECT feature_key, data_json FROM user_features WHERE owner_id = %s',
+                (owner_id,),
+            )
+            rows = cursor.fetchall()
+        return {
+            row['feature_key']: self._json_value(row['data_json'], None)
+            for row in rows
+        }
 
     def save_user_feature(self, owner_id: str, feature_key: str, data: Any) -> None:
         from psycopg2.extras import Json
-        feature_id = f"{owner_id}_{feature_key}"
-        with self._connect() as conn:
-            with conn.cursor() as cursor:
-                cursor.execute("""
-                    INSERT INTO user_features (id, owner_id, feature_key, data_json, updated_at)
-                    VALUES (%s, %s, %s, %s, CURRENT_TIMESTAMP)
-                    ON CONFLICT(owner_id, feature_key) DO UPDATE SET
-                        data_json = EXCLUDED.data_json,
-                        updated_at = CURRENT_TIMESTAMP
-                """, (feature_id, owner_id, feature_key, Json(data)))
-            conn.commit()
+
+        feature_id = f'{owner_id}_{feature_key}'
+        with self._connection() as cursor:
+            cursor.execute("""
+                INSERT INTO user_features (id, owner_id, feature_key, data_json, updated_at)
+                VALUES (%s, %s, %s, %s, CURRENT_TIMESTAMP)
+                ON CONFLICT(owner_id, feature_key) DO UPDATE SET
+                    data_json = EXCLUDED.data_json,
+                    updated_at = CURRENT_TIMESTAMP
+            """, (feature_id, owner_id, feature_key, Json(data)))
 
     def delete_user_feature(self, owner_id: str, feature_key: str) -> None:
-        with self._connect() as conn:
-            with conn.cursor() as cursor:
-                cursor.execute(
-                    "DELETE FROM user_features WHERE owner_id = %s AND feature_key = %s",
-                    (owner_id, feature_key)
-                )
-            conn.commit()
+        with self._connection() as cursor:
+            cursor.execute(
+                'DELETE FROM user_features WHERE owner_id = %s AND feature_key = %s',
+                (owner_id, feature_key),
+            )
 
+    # ---- Couple Space Pairing ----
+    def create_couple_invite(self, owner_id: str, code: str, expires_at: str) -> dict:
+        now = datetime.now().isoformat()
+        with self._connection() as cursor:
+            cursor.execute('DELETE FROM couple_invites WHERE owner_id = %s', (owner_id,))
+            cursor.execute("""
+                INSERT INTO couple_invites (code, owner_id, created_at, expires_at)
+                VALUES (%s, %s, %s, %s)
+            """, (code, owner_id, now, expires_at))
+        return {'code': code, 'owner_id': owner_id, 'created_at': now, 'expires_at': expires_at}
+
+    def get_couple_invite(self, code: str) -> Optional[dict]:
+        now = datetime.now().isoformat()
+        with self._connection() as cursor:
+            cursor.execute(
+                'SELECT code, owner_id, created_at, expires_at FROM couple_invites WHERE code = %s',
+                (code,),
+            )
+            row = cursor.fetchone()
+            if not row:
+                return None
+            item = dict(row)
+            item['created_at'] = self._iso(item.get('created_at'))
+            item['expires_at'] = self._iso(item.get('expires_at'))
+            if item.get('expires_at') and item['expires_at'] < now:
+                cursor.execute('DELETE FROM couple_invites WHERE code = %s', (code,))
+                return None
+            return item
+
+    def bind_couple_space(self, user_a_id: str, user_b_id: str, space_id: str) -> dict:
+        now = datetime.now().isoformat()
+        if user_a_id == user_b_id:
+            return {'_conflict': True, 'error': '不能与自己配对'}
+        with self._connection() as cursor:
+            cursor.execute("""
+                SELECT id, partner_id, couple_space_id FROM users
+                WHERE id IN (%s, %s) ORDER BY id FOR UPDATE
+            """, (user_a_id, user_b_id))
+            rows = cursor.fetchall()
+            if len(rows) != 2:
+                return {'_conflict': True, 'error': '配对用户不存在'}
+            if any(row.get('partner_id') or row.get('couple_space_id') for row in rows):
+                return {'_conflict': True, 'error': '其中一方已绑定情侣空间，请刷新后重试'}
+
+            cursor.execute("""
+                INSERT INTO couple_spaces (id, user_a_id, user_b_id, created_at)
+                VALUES (%s, %s, %s, %s)
+            """, (space_id, user_a_id, user_b_id, now))
+            cursor.execute(
+                'UPDATE users SET partner_id = %s, couple_space_id = %s WHERE id = %s',
+                (user_b_id, space_id, user_a_id),
+            )
+            cursor.execute(
+                'UPDATE users SET partner_id = %s, couple_space_id = %s WHERE id = %s',
+                (user_a_id, space_id, user_b_id),
+            )
+            cursor.execute(
+                'DELETE FROM couple_invites WHERE owner_id IN (%s, %s)',
+                (user_a_id, user_b_id),
+            )
+        return {'id': space_id, 'user_a_id': user_a_id, 'user_b_id': user_b_id, 'created_at': now}
+
+    def _couple_status(self, cursor, user_id: str) -> dict:
+        unpaired = {'paired': False, 'couple_space_id': None, 'partner': None}
+        cursor.execute(
+            'SELECT id, partner_id, couple_space_id FROM users WHERE id = %s',
+            (user_id,),
+        )
+        user = cursor.fetchone()
+        if not user or not user.get('couple_space_id') or not user.get('partner_id'):
+            return unpaired
+        cursor.execute(
+            'SELECT id, username FROM users WHERE id = %s',
+            (user['partner_id'],),
+        )
+        partner_row = cursor.fetchone()
+        return {
+            'paired': True,
+            'couple_space_id': user['couple_space_id'],
+            'partner': dict(partner_row) if partner_row else None,
+        }
+
+    def get_couple_status(self, user_id: str) -> dict:
+        with self._connection() as cursor:
+            return self._couple_status(cursor, user_id)
+
+    def unbind_couple_space(self, user_id: str) -> bool:
+        with self._connection() as cursor:
+            cursor.execute(
+                'SELECT partner_id FROM users WHERE id = %s FOR UPDATE',
+                (user_id,),
+            )
+            user = cursor.fetchone()
+            if not user:
+                return False
+            partner_id = user.get('partner_id')
+            cursor.execute(
+                "UPDATE users SET partner_id = '', couple_space_id = '' WHERE id = %s",
+                (user_id,),
+            )
+            if partner_id:
+                cursor.execute(
+                    "UPDATE users SET partner_id = '', couple_space_id = '' WHERE id = %s",
+                    (partner_id,),
+                )
+            return True
+
+    # ---- Share Links (只读分享) ----
+    def _row_to_share_link(self, row) -> Dict[str, Any]:
+        item = dict(row)
+        item['created_at'] = self._iso(item.get('created_at'))
+        item['expires_at'] = self._iso(item.get('expires_at'))
+        item['high_score_only'] = int(bool(item.get('high_score_only')))
+        item['revoked'] = int(bool(item.get('revoked')))
+        return item
+
+    def create_share_link(self, owner_id: str, token: str, mode_filter: str = 'all',
+                          high_score_only: bool = False, password_hash: str = None,
+                          expires_at: str = None) -> dict:
+        now = datetime.now().isoformat()
+        with self._connection() as cursor:
+            cursor.execute("""
+                INSERT INTO share_links (
+                    token, owner_id, mode_filter, high_score_only,
+                    password_hash, revoked, created_at, expires_at
+                ) VALUES (%s, %s, %s, %s, %s, 0, %s, %s)
+                ON CONFLICT(token) DO UPDATE SET
+                    owner_id = EXCLUDED.owner_id,
+                    mode_filter = EXCLUDED.mode_filter,
+                    high_score_only = EXCLUDED.high_score_only,
+                    password_hash = EXCLUDED.password_hash,
+                    revoked = 0,
+                    created_at = EXCLUDED.created_at,
+                    expires_at = EXCLUDED.expires_at
+            """, (
+                token,
+                owner_id,
+                mode_filter or 'all',
+                1 if high_score_only else 0,
+                password_hash,
+                now,
+                expires_at,
+            ))
+        return {
+            'token': token,
+            'owner_id': owner_id,
+            'mode_filter': mode_filter or 'all',
+            'high_score_only': bool(high_score_only),
+            'password_hash': password_hash,
+            'revoked': False,
+            'created_at': now,
+            'expires_at': expires_at,
+        }
+
+    def get_share_link(self, token: str) -> Optional[dict]:
+        with self._connection() as cursor:
+            cursor.execute(
+                f'SELECT {self._SHARE_COLUMNS} FROM share_links WHERE token = %s',
+                (token,),
+            )
+            row = cursor.fetchone()
+        return self._row_to_share_link(row) if row else None
+
+    def list_share_links(self, owner_id: str) -> list:
+        with self._connection() as cursor:
+            cursor.execute(
+                f'SELECT {self._SHARE_COLUMNS} FROM share_links '
+                'WHERE owner_id = %s AND revoked = 0 ORDER BY created_at DESC',
+                (owner_id,),
+            )
+            rows = cursor.fetchall()
+        return [self._row_to_share_link(row) for row in rows]
+
+    def revoke_share_link(self, token: str, owner_id: str) -> bool:
+        with self._connection() as cursor:
+            cursor.execute(
+                'UPDATE share_links SET revoked = 1 WHERE token = %s AND owner_id = %s',
+                (token, owner_id),
+            )
+            return cursor.rowcount > 0
+
+    # ---- Media Assets Ownership ----
     def register_media_asset(self, filename: str, owner_id: str) -> None:
         if not filename or not owner_id:
             return
         filename = os.path.basename(filename)
-        with self._connect() as conn:
-            with conn.cursor() as cursor:
-                cursor.execute("""
-                    INSERT INTO media_assets (filename, owner_id, created_at)
-                    VALUES (%s, %s, CURRENT_TIMESTAMP)
-                    ON CONFLICT (filename) DO UPDATE SET owner_id = EXCLUDED.owner_id
-                """, (filename, owner_id))
-            conn.commit()
+        with self._connection() as cursor:
+            cursor.execute("""
+                INSERT INTO media_assets (filename, owner_id, created_at)
+                VALUES (%s, %s, %s)
+                ON CONFLICT(filename) DO UPDATE SET
+                    owner_id = EXCLUDED.owner_id,
+                    created_at = EXCLUDED.created_at
+            """, (filename, owner_id, datetime.now().isoformat()))
 
     def check_media_access(self, filename: str, user_id: str) -> bool:
         if not filename or not user_id:
             return False
         filename = os.path.basename(filename)
-        with self._connect() as conn:
-            with conn.cursor() as cursor:
-                cursor.execute("SELECT owner_id FROM media_assets WHERE filename = %s", (filename,))
-                row = cursor.fetchone()
-                if row:
-                    owner_id = row[0]
-                    if owner_id == user_id:
-                        return True
-                    status = self.get_couple_status(user_id)
-                    if status.get('paired') and status.get('partner') and status['partner'].get('id') == owner_id:
-                        return True
-                    return False
-
-                cursor.execute("SELECT COUNT(*) FROM users")
-                user_count = cursor.fetchone()[0]
-                if user_count == 0:
+        with self._connection() as cursor:
+            cursor.execute(
+                'SELECT owner_id FROM media_assets WHERE filename = %s',
+                (filename,),
+            )
+            asset = cursor.fetchone()
+            if asset:
+                owner_id = asset['owner_id']
+                if owner_id == user_id:
                     return True
+                status = self._couple_status(cursor, user_id)
+                return bool(
+                    status.get('paired')
+                    and status.get('partner')
+                    and status['partner'].get('id') == owner_id
+                )
 
-                status = self.get_couple_status(user_id)
-                partner_id = status['partner'].get('id') if (status.get('paired') and status.get('partner')) else None
-                target_ids = [user_id]
-                if partner_id:
-                    target_ids.append(partner_id)
+            cursor.execute('SELECT COUNT(*) AS count FROM users')
+            if cursor.fetchone()['count'] == 0:
+                return True
 
-                pattern = f"%{filename}%"
-                placeholders = ','.join(['%s'] * len(target_ids))
-                query = f"SELECT id FROM records WHERE owner_id IN ({placeholders}) AND (images::text LIKE %s OR metadata::text LIKE %s)"
-                cursor.execute(query, tuple(target_ids) + (pattern, pattern))
-                return cursor.fetchone() is not None
+            status = self._couple_status(cursor, user_id)
+            partner_id = (
+                status['partner'].get('id')
+                if status.get('paired') and status.get('partner') else None
+            )
+            target_ids = [user_id]
+            if partner_id:
+                target_ids.append(partner_id)
+
+            pattern = f'%{filename}%'
+            placeholders = ','.join(['%s'] * len(target_ids))
+            cursor.execute(
+                f'SELECT id FROM records WHERE owner_id IN ({placeholders}) '
+                'AND (images::text LIKE %s OR metadata::text LIKE %s) LIMIT 1',
+                tuple(target_ids) + (pattern, pattern),
+            )
+            return cursor.fetchone() is not None
 
 
 
@@ -1863,9 +2293,11 @@ def create_record_store(metadata_file: str = None) -> RecordStore:
             'type': db_type,
             'host': os.environ.get('DB_HOST', config['host']),
             'port': int(os.environ.get('DB_PORT', config['port'])),
-            'name': os.environ.get('DB_NAME', config['name']),
+            'name': os.environ.get('DB_NAME') or 'foodtime_machine',
             'user': os.environ.get('DB_USER', config['user']),
             'password': os.environ.get('DB_PASSWORD', config['password']),
+            'connect_timeout': int(os.environ.get('DB_CONNECT_TIMEOUT', config['connect_timeout'])),
+            'sslmode': os.environ.get('DB_SSLMODE', config['sslmode']),
         })
         return PostgresRecordStore(config)
     raise ValueError(f"Unsupported DB_TYPE: {db_type}")

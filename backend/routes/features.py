@@ -18,6 +18,7 @@ ALLOWED_FEATURES = {
     'couple_tasks',
     'packing_list',
     'love_capsules',
+    'custom_foods',
 }
 
 

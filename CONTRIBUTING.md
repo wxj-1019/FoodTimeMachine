@@ -66,15 +66,36 @@ python app.py
 本项目后端拥有完整的单元测试套件覆盖。在提交 PR 之前，请务必保证本地测试全部通过：
 
 ```bash
-# 运行完整测试套件
-pytest tests/ -v --basetemp=.pytest_temp
+# 安装开发依赖
+pip install -r requirements-dev.txt
+
+# 默认后端测试（SQLite，排除需要额外服务的用例）
+pytest tests/ --ignore=tests/e2e -m "not postgres" -v --basetemp=.pytest_temp
 
 # 运行覆盖率测试
-pytest tests/ -v --cov=backend --cov-report=term-missing --basetemp=.pytest_temp
+pytest tests/ --ignore=tests/e2e -m "not postgres" -v --cov=backend --cov-report=term-missing --basetemp=.pytest_temp
 ```
 
 > [!NOTE]
 > 在 Windows 环境下，若遇到临时目录权限异常，请始终附带 `--basetemp=.pytest_temp` 参数。
+
+### PostgreSQL 集成测试
+
+涉及 `PostgresRecordStore`、schema 或迁移的修改，还必须运行真实 PostgreSQL 测试。CI 使用 PostgreSQL 16；本地可使用 PostgreSQL 16/17。测试管理员账号需要 `CREATEDB` 权限。
+
+```bash
+pip install psycopg2-binary==2.9.9
+
+RUN_POSTGRES_TESTS=1 \
+POSTGRES_TEST_HOST=127.0.0.1 \
+POSTGRES_TEST_PORT=5432 \
+POSTGRES_TEST_USER=postgres \
+POSTGRES_TEST_PASSWORD=你的测试库密码 \
+POSTGRES_TEST_ADMIN_DB=postgres \
+pytest tests/test_postgres.py -m postgres -v
+```
+
+测试只创建 `ftm_test_<uuid>` 一次性数据库并在结束后删除；`POSTGRES_TEST_ADMIN_DB` 仅用于管理连接，不会被清空或删除。仍请使用专用测试实例，不要在生产服务器上运行。未设置 `RUN_POSTGRES_TESTS=1` 时这些用例自动跳过。
 
 若为您新增的功能编写了后端接口，请在 `tests/` 目录下同步补充对应的测试用例。
 

@@ -17,6 +17,12 @@ services:
       - FLASK_ENV=${FLASK_ENV:-production}
       - DB_TYPE=${DB_TYPE:-sqlite}
       - DB_NAME=${DB_NAME:-/app/data/footprint.db}
+      - DB_HOST=${DB_HOST:-localhost}
+      - DB_PORT=${DB_PORT:-5432}
+      - DB_USER=${DB_USER:-}
+      - DB_PASSWORD=${DB_PASSWORD:-}
+      - DB_CONNECT_TIMEOUT=${DB_CONNECT_TIMEOUT:-10}
+      - DB_SSLMODE=${DB_SSLMODE:-prefer}
       - STORAGE_PROVIDER=${STORAGE_PROVIDER:-local}
       - AMAP_KEY=${AMAP_KEY:-}
       - JWT_SECRET_KEY=${JWT_SECRET_KEY:-}

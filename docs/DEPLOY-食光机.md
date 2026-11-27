@@ -57,15 +57,84 @@ cp .env.example .env
 
 ## 4. Docker 部署
 
+### 默认 SQLite（个人使用）
+
 ```bash
 # 克隆代码并配置 .env 后：
-docker-compose up -d --build
+docker compose up -d --build
 
 # 验证
 curl http://localhost/api/health
 ```
 
-数据持久化在 `./data`（数据库）与 `./backend/uploads`（图片），升级时保留这两个目录即可。
+SQLite 数据持久化在 `./data`，图片持久化在 `./backend/uploads`，升级时保留这两个目录。
+
+### PostgreSQL（生产/多用户）
+
+应用镜像已包含 `psycopg2` 驱动。仓库提供独立 override，**不改变默认 SQLite 部署**，也不会把 PostgreSQL 的 5432 端口暴露到公网。
+
+1. 在 `.env` 中设置强随机 `POSTGRES_PASSWORD`、`JWT_SECRET_KEY`，并按需设置：
+   ```bash
+   POSTGRES_DB=foodtime_machine
+   POSTGRES_USER=footprint_user
+   POSTGRES_PASSWORD=替换为强随机密码
+   ```
+2. 叠加启动：
+   ```bash
+   docker compose -f docker-compose.yml -f docker-compose.postgres.yml up -d --build
+   docker compose -f docker-compose.yml -f docker-compose.postgres.yml ps
+   ```
+3. PostgreSQL 数据保存在 Compose 命名卷 `postgres-data`，图片仍在 `./backend/uploads`。
+
+使用已有 PostgreSQL 服务或直接运行 Python 时，安装驱动并完整配置连接，不能只修改 `DB_TYPE`：
+
+```bash
+pip install psycopg2-binary==2.9.9
+```
+
+```bash
+DB_TYPE=postgres
+DB_HOST=数据库地址
+DB_PORT=5432
+DB_NAME=foodtime_machine
+DB_USER=footprint_user
+DB_PASSWORD=强随机密码
+DB_CONNECT_TIMEOUT=10
+DB_SSLMODE=require
+```
+
+`DB_NAME` 在 PostgreSQL 模式中是数据库名，不是 SQLite 文件路径。公网数据库建议 `require` 或 `verify-full`；只有可信的 Compose 内部网络才使用 `disable`。
+
+**自动迁移与备份**：首次访问数据库时，应用会在 PostgreSQL 事务内幂等建表、补充缺失列并迁移旧 `payload` 结构；多 worker 通过数据库锁串行迁移。首次为旧库补充 `is_admin` 时，仅回填最早注册用户。迁移失败会整体回滚并记录错误，不会以不完整 schema 继续处理该请求。升级前仍必须先备份：
+
+```bash
+# PostgreSQL 逻辑备份（在部署目录执行）
+docker compose -f docker-compose.yml -f docker-compose.postgres.yml \
+  exec postgres sh -c 'pg_dump -U "$POSTGRES_USER" -d "$POSTGRES_DB"' > footprint-pg-backup.sql
+```
+
+SQLite → PostgreSQL 是两种数据库之间的数据搬迁，**不包含在自动 schema 迁移中**；不要直接切换 `DB_TYPE` 并期待旧 SQLite 数据自动出现。跨库搬迁前应另行导出、转换并核对记录与媒体文件。
+
+### 浏览器本地模式迁移到 PostgreSQL
+
+如果旧数据只存在于浏览器的 localStorage/IndexedDB（页面显示「本地免装模式」），它**不在 SQLite 中**，不能通过 `pg_dump` 或复制 `footprint.db` 迁移。仓库提供只读快照导出器和本机事务迁移工具。
+
+1. **先导出，再切换云端配置**。打开仍能看到旧数据的食光机页面，按 F12 进入 Console，将 `scripts/export_browser_local.js` 的全部内容粘贴执行。浏览器会下载 `foodtime-browser-snapshot-*.json`。脚本没有网络请求，不修改 localStorage/IndexedDB，也不导出登录 Token 或 API/存储密钥。
+2. 准备空 PostgreSQL 数据库和 schema，启动应用并注册目标账号。业务表必须为空；若已有数据，工具会停止而不会覆盖。
+3. 先执行 dry-run（`--owner` 是刚注册的目标用户名）：
+   ```bash
+   python -I scripts/migrate_browser_to_postgres.py \
+     --snapshot /完整路径/foodtime-browser-snapshot.json \
+     --owner 你的用户名 \
+     --name foodtime_machine \
+     --dry-run
+   ```
+   如旧记录还引用服务器 `/uploads/...` 文件，追加 `--source-uploads /旧uploads目录`。dry-run 不写数据库、不创建照片文件。
+4. 确认记录、费用、特性和照片数量，且 `conflicts`、`unresolved` 均为空后执行同一命令，仅将 `--dry-run` 改为 `--apply`。默认包含演示记录；明确不需要时添加 `--exclude-demo`。
+5. 工具保留记录/费用 ID、revision、时间与 JSON 内容，按 SHA-256 去重照片，并在同一 PostgreSQL 事务中写入和核验。成功后重跑同一快照会显示 `already_migrated`；失败会回滚数据库并清理本次新建的照片文件。
+6. 独立核对 PostgreSQL 数据后，再把应用 `.env` 切换到 PostgreSQL 并启动验证。**不要删除原浏览器数据或快照**；它们仍是回滚备份。
+
+快照包含个人记录与照片，请按敏感数据保管。原始 outbox、IndexedDB meta、费用和来源审计保存在目标用户的 `browser_migration_audit` 特性中；安全偏好保存在 `browser_preferences`。浏览器认证状态不会迁移，地图/存储/AI 密钥需手工重新配置。
 
 ### 启用 HTTPS
 
@@ -108,7 +177,7 @@ curl http://localhost/api/health
 - [ ] 建号完成后 `ALLOW_REGISTRATION=false`
 - [ ] HTTPS 已启用，`CORS_ORIGINS` 限定为正式域名
 - [ ] 服务器防火墙仅放行 80/443（Docker 的 5000 端口不应直接暴露公网，可从 compose 中移除 `ports: "5000:5000"` 改用内网）
-- [ ] 定期备份：管理后台「数据库监控」支持一键全量灾备 ZIP（含记录与图片），或直接打包 `./data` 与 `./backend/uploads`
+- [ ] 定期备份：SQLite 备份 `./data` 与 `./backend/uploads`；PostgreSQL 使用 `pg_dump` 备份数据库，并单独备份 `./backend/uploads`。管理后台的全量灾备 ZIP 不能替代 PostgreSQL 逻辑备份
 
 ---
 

@@ -8,6 +8,7 @@ import uuid
 import ipaddress
 import urllib.parse
 from datetime import datetime
+from flask import g, has_request_context
 from werkzeug.utils import secure_filename
 
 from backend.exif_extractor import extract_gps_from_image, get_image_info, extract_datetime_from_image
@@ -75,10 +76,16 @@ os.makedirs(UPLOAD_FOLDER, exist_ok=True)
 # ────────────────── 存储 & 配置 ──────────────────
 
 def get_record_store():
-    """获取记录存储实例。"""
+    """获取记录存储实例；同一请求内复用，避免重复建连与 schema 初始化。"""
     if not create_record_store:
         raise RuntimeError('数据库模块不可用')
-    return create_record_store(METADATA_FILE)
+    if not has_request_context():
+        return create_record_store(METADATA_FILE)
+    store = g.get('_record_store')
+    if store is None:
+        store = create_record_store(METADATA_FILE)
+        g._record_store = store
+    return store
 
 
 def get_runtime_config():

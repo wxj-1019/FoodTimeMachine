@@ -12,7 +12,7 @@ try:
 except ImportError:
     pass
 
-from flask import Flask, request, jsonify, send_from_directory
+from flask import Flask, request, jsonify, send_from_directory, g
 from flask_cors import CORS
 from flask_limiter import Limiter
 from flask_limiter.util import get_remote_address
@@ -77,11 +77,11 @@ def create_app():
         response.headers['Referrer-Policy'] = 'strict-origin-when-cross-origin'
         return response
 
-    # 数据库连接清理
+    # 数据库连接清理：只关闭本请求实际创建的 store，不在 teardown 新建连接。
     @app.teardown_appcontext
     def close_db_connection(exception):
-        store = get_record_store()
-        if hasattr(store, 'close'):
+        store = g.pop('_record_store', None)
+        if store is not None and hasattr(store, 'close'):
             store.close()
 
     # 注册路由蓝图
