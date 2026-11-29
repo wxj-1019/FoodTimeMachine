@@ -1,5 +1,5 @@
 // Service Worker for PWA
-const CACHE_NAME = 'footprint-v15-interaction-motion';
+const CACHE_NAME = 'footprint-v19-search-paging';
 const APP_SHELL = [
     './',
     './index.html',

@@ -3,6 +3,7 @@ import socket
 import threading
 import time
 import json
+import re
 import pytest
 
 pytest.importorskip("playwright")
@@ -253,3 +254,199 @@ def test_home_motion_and_dialog_close(live_server, browser, width, reduced_motio
             page.locator("#btn-spin-wheel").click()
             assert page.locator("#btn-spin-wheel").is_enabled()
             assert page.locator("#wheel-result-name").inner_text() != "准备就绪"
+
+
+@pytest.mark.parametrize("width", [320, 390, 1440])
+def test_album_map_and_tools_layout(live_server, browser, width):
+    with browser.new_context(viewport={"width": width, "height": 844}, reduced_motion="reduce") as context:
+        page = context.new_page()
+        page.goto(f"{live_server}/")
+        page.wait_for_selector("#photo-grid .photo-card")
+        assert page.evaluate("""() => {
+            const album = document.querySelector('.album-section');
+            return ['#main-map-section', '.explorer-hub'].every(selector =>
+                album.compareDocumentPosition(document.querySelector(selector)) & Node.DOCUMENT_POSITION_FOLLOWING);
+        }""")
+        cover = page.locator("#photo-grid .photo-mosaic-wrap").first
+        assert cover.evaluate("el => Math.abs(el.clientWidth / el.clientHeight - 1.6) < 0.02")
+        assert page.evaluate("document.documentElement.scrollWidth <= innerWidth + 1")
+
+        fold = page.locator("#btn-toggle-map-fold")
+        assert fold.get_attribute("aria-expanded") == ("false" if width <= 640 else "true")
+        assert int(page.locator("#map-summary").inner_text().split()[0]) > 0
+        if width <= 640:
+            fold.click()
+        page.locator('.mode-pill[data-filter="travel"]').click()
+        page.locator("#btn-map-highscore").click()
+        page.wait_for_selector("#map-empty", state="visible")
+        assert page.locator("#btn-map-empty-action").inner_text() == "清除高分筛选"
+        page.locator("#btn-map-empty-action").click()
+        assert page.locator("#btn-map-highscore").get_attribute("aria-pressed") == "false"
+        fold.click()
+        assert not page.locator("#map-panel").is_visible()
+
+        summary = page.locator(".tools-disclosure summary")
+        assert not page.locator('.tools-disclosure [data-feature="passport"]').is_visible()
+        summary.focus()
+        page.keyboard.press("Enter")
+        assert page.locator('.tools-disclosure [data-feature="passport"]').is_visible()
+        assert page.evaluate("document.documentElement.scrollWidth <= innerWidth + 1")
+
+
+def test_empty_album_and_text_card(live_server, browser):
+    with browser.new_context(viewport={"width": 390, "height": 844}, reduced_motion="reduce") as context:
+        page = context.new_page()
+        page.add_init_script("""localStorage.setItem('footprint_user_cleared', '1');
+            localStorage.setItem('footprint_guide_seen', '1');""")
+        page.goto(f"{live_server}/")
+        page.wait_for_selector("#empty", state="visible")
+        assert page.locator("#btn-load-demo").is_visible()
+        page.locator("#btn-start-record").click()
+        page.wait_for_selector("#modal-add.active")
+        page.keyboard.press("Escape")
+        page.wait_for_selector("#modal-add", state="hidden")
+
+        page.evaluate("""() => {
+            state.records = [{ id: 'text-record', title: '今日手记', mode: 'travel',
+                description: '一段没有照片的记录', date: '2026-11-29', images: [] }];
+            render();
+            initMainMap();
+        }""")
+        card = page.locator(".photo-card-text")
+        assert card.locator(".photo-card-excerpt").inner_text() == "一段没有照片的记录"
+        assert card.locator(".photo-mosaic-wrap").count() == 0
+        page.locator('.mode-pill[data-filter="food"]').click()
+        assert not page.locator("#btn-load-demo").is_visible()
+        page.locator("#btn-reset-record-filter").click()
+        assert card.is_visible()
+
+        # Multi-photo records retain their grid and use the same cover ratio.
+        page.evaluate("""() => {
+            const photo = 'assets/demo/xian-city-wall.webp';
+            const original = state.records[0];
+            state.records = [
+                { ...original, id: 'four-grid', images: Array(3).fill(photo) },
+                { ...original, id: 'nine-grid', images: Array(7).fill(photo) },
+            ];
+            render();
+        }""")
+        for cells in (4, 9):
+            mosaic = page.locator(f"#photo-grid .photo-mosaic-{cells}")
+            assert mosaic.locator(".photo-mosaic-cell").count() == cells
+            assert mosaic.evaluate("el => Math.abs(el.clientWidth / el.clientHeight - 1.6) < 0.02")
+
+
+def test_tools_and_wheel_have_no_template_accents(live_server, browser):
+    with browser.new_context(viewport={"width": 1280, "height": 900}, reduced_motion="reduce", service_workers="block") as context:
+        page = context.new_page()
+        page.goto(f"{live_server}/")
+        page.wait_for_selector("#photo-grid .photo-card")
+        # Flat primary action, no gradient and no card grid in the tool area.
+        assert page.locator(".hero-actions .btn-primary").evaluate("el => getComputedStyle(el).backgroundImage") == "none"
+        assert page.locator(".hub-card").count() == 0
+        page.locator(".tools-disclosure summary").click()
+        assert page.locator(".tools-disclosure .feature-pill-btn").count() == 13
+        assert page.locator(".explorer-hub .hub-card-title").first.evaluate("el => getComputedStyle(el).display") != "none"
+        assert page.locator(".explorer-hub .hub-card-desc").first.evaluate("el => getComputedStyle(el).display") == "none"
+
+        # The wheel uses the SVG icon system, a flat button and keeps full custom names.
+        page.locator('.feature-pill-btn[data-feature="food-wheel"]').click()
+        page.wait_for_selector("#modal-food-wheel.active")
+        assert page.locator("#modal-food-wheel .modal-title svg").count() == 1
+        assert page.locator("#btn-spin-wheel").evaluate("el => getComputedStyle(el).backgroundImage") == "none"
+        page.fill("#food-custom-input", "螺蛳粉")
+        page.locator('#modal-food-wheel button[onclick*="addFromInput"]').click()
+        page.wait_for_timeout(150)
+        text = page.locator("#modal-food-wheel").inner_text()
+        assert "螺蛳粉" in text and "蛳粉" in text
+        assert not any(ch in text for ch in "🎲🎰🔄➕📋⭐✨🎉")
+        page.keyboard.press("Escape")
+        page.wait_for_selector("#modal-food-wheel", state="hidden")
+
+
+def test_add_form_is_plain_and_photos_are_visible(live_server, browser):
+    with browser.new_context(viewport={"width": 1280, "height": 900}, reduced_motion="reduce", service_workers="block") as context:
+        page = context.new_page()
+        page.goto(f"{live_server}/")
+        page.wait_for_selector("#photo-grid .photo-card")
+        first = page.locator("#photo-grid .photo-mosaic-wrap img").first
+        page.wait_for_function("() => { const img = document.querySelector('#photo-grid img'); return img && img.classList.contains('is-loaded'); }")
+        assert first.evaluate("el => getComputedStyle(el).opacity") == "1"
+
+        page.locator(".hero-actions .btn-primary").click()
+        page.wait_for_selector("#modal-add.active")
+        emoji = re.compile(r"[\u2600-\u27b0\u2b50\U0001f300-\U0001faff]")
+        labels = page.locator("#modal-add .form-label, #modal-add .record-type-btn, #modal-add option")
+        assert labels.count() >= 8
+        for i in range(labels.count()):
+            assert not emoji.search(labels.nth(i).inner_text()), labels.nth(i).inner_text()
+        assert page.locator("#input-rating option").first.inner_text().startswith("5")
+        page.keyboard.press("Escape")
+        page.wait_for_selector("#modal-add", state="hidden")
+
+
+def test_search_load_more_and_save_state(live_server, browser):
+    with browser.new_context(viewport={"width": 1280, "height": 900}, reduced_motion="reduce", service_workers="block") as context:
+        page = context.new_page()
+        page.goto(f"{live_server}/")
+        page.wait_for_selector("#photo-grid .photo-card")
+        search = page.locator("#record-search")
+        assert search.is_visible()
+
+        # "/" focuses search from anywhere outside a field.
+        page.locator("#hero-title").click()
+        page.keyboard.press("/")
+        assert page.evaluate("document.activeElement.id") == "record-search"
+
+        search.fill("火锅")
+        assert page.locator("#photo-grid .photo-card").count() == 1
+        assert "搜索结果" in page.locator("#records-title").inner_text()
+        assert page.locator("#btn-clear-search").is_visible()
+
+        search.fill("不存在的地点zzz")
+        assert page.locator("#empty").is_visible()
+        assert page.locator("#empty-title").inner_text() == "没有找到相关足迹"
+        assert page.locator("#btn-reset-record-filter").inner_text() == "清除搜索"
+        page.locator("#btn-reset-record-filter").click()
+        assert page.locator("#photo-grid .photo-card").count() == 4
+        assert search.input_value() == ""
+
+        # More than 12 records reveal incrementally instead of hiding the rest.
+        page.evaluate("""() => {
+            const base = state.records[0];
+            state.records = Array.from({ length: 14 }, (_, i) => ({
+                ...base, id: 'bulk' + i, title: '记录 ' + i, images: [...base.images]
+            }));
+            state.visibleCount = 12;
+            render();
+        }""")
+        assert page.locator("#photo-grid .photo-card").count() == 12
+        more = page.locator("#btn-load-more")
+        assert more.is_visible() and "2" in more.inner_text()
+        more.click()
+        assert page.locator("#photo-grid .photo-card").count() == 14
+        assert not more.is_visible()
+
+        # Saving locks the button while the request is in flight and restores it after.
+        # Hold the POST open inside the page so Playwright is not blocked by a route handler.
+        page.evaluate("""() => {
+            const realFetch = window.fetch;
+            window.fetch = async (...args) => {
+                const response = await realFetch(...args);
+                if (String(args[0]).includes('/api/records') && args[1]?.method === 'POST') {
+                    await new Promise(resolve => { window.__releaseSave = resolve; });
+                }
+                return response;
+            };
+        }""")
+        page.locator(".hero-actions .btn-primary").click()
+        page.wait_for_selector("#modal-add.active")
+        page.fill("#input-title", "测试保存")
+        page.evaluate("""() => { state.images = ['data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==']; }""")
+        page.locator("#btn-save-record").click()
+        page.wait_for_function("document.getElementById('btn-save-record').disabled")
+        assert "保存中" in page.locator("#btn-save-record").inner_text()
+        page.wait_for_function("typeof window.__releaseSave === 'function'")
+        page.evaluate("window.__releaseSave()")
+        page.wait_for_function("!document.getElementById('btn-save-record').disabled")
+        assert page.locator("#btn-save-record").inner_text() == "保存记录"

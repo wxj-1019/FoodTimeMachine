@@ -14,7 +14,7 @@
     <meta name="theme-color" content="#F5F3ED">
     <meta name="mobile-web-app-capable" content="yes">
     <meta name="format-detection" content="telephone=no">
-    
+
     <!-- Open Graph / Social Sharing Card -->
     <meta property="og:type" content="website">
     <meta property="og:url" content="https://linkingoscar.github.io/footprint/">
@@ -25,16 +25,16 @@
     <meta name="twitter:title" content="足迹 Footprint · 记录你的山海与寻味之旅">
     <meta name="twitter:description" content="聚焦旅行探索与美食寻味的高颜值生活方式足迹记录平台。内置 1/4/9 宫格多图排版、3D 点亮地球、通关护照与真实双人情侣空间。">
     <meta name="twitter:image" content="https://linkingoscar.github.io/footprint/frontend/icons/icon-512.svg">
-    
+
     <!-- iOS Splash Screens -->
     <link rel="apple-touch-startup-image" href="data:image/svg+xml;base64,PHN2ZyB3aWR0aD0iNDEyIiBoZWlnaHQ9Ijg5MiIgeG1sbnM9Imh0dHA6Ly93d3cudzMub3JnLzIwMDAvc3ZnIj48cmVjdCB3aWR0aD0iNDEyIiBoZWlnaHQ9Ijg5MiIgZmlsbD0iIzBGMEYxNCIvPjx0ZXh0IHg9IjIwNiIgeT0iNDQ2IiBmb250LWZhbWlseT0iSW50ZXIiIGZvbnQtc2l6ZT0iNDgiIGZpbGw9IndoaXRlIiB0ZXh0LWFuY2hvcj0ibWlkZGxlIj7wn5S1PC90ZXh0Pjwvc3ZnPg==">
-    
+
     <!-- PWA Manifest -->
     <link rel="manifest" href="manifest.json">
-    
+
     <!-- Apple Touch Icon -->
     <link rel="apple-touch-icon" href="icons/icon-192.svg">
-    
+
     <!-- Map vendor styles -->
     <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
     <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/leaflet.markercluster@1.5.3/dist/MarkerCluster.css">
@@ -91,8 +91,8 @@
                 </div>
             </div>
             <div class="header-actions">
-                <div id="connection-status-badge" style="font-size:11px;padding:3px 10px;border-radius:999px;background:rgba(255,255,255,0.06);border:1px solid rgba(255,255,255,0.08);display:inline-flex;align-items:center;gap:5px;cursor:pointer;" title="当前运行与存储模式">
-                    <span>🟢</span><span>云端已连接</span>
+                <div id="connection-status-badge" data-state="cloud" style="font-size:11px;padding:3px 10px;border-radius:999px;background:rgba(255,255,255,0.06);border:1px solid rgba(255,255,255,0.08);display:inline-flex;align-items:center;gap:5px;cursor:pointer;" title="当前运行与存储模式">
+                    <span class="status-dot" aria-hidden="true"></span><span>云端已连接</span>
                 </div>
                 <button class="btn btn-icon btn-ghost" onclick="toggleLang()" id="lang-btn" title="切换语言"><span data-icon="globe"></span></button>
                 <button class="btn btn-icon btn-ghost" onclick="toggleTheme()" id="theme-btn" title="切换主题"><span data-icon="moon"></span></button>
@@ -130,7 +130,7 @@
 
         <section class="home-hero motion-reveal" id="home-hero" aria-labelledby="hero-title">
             <div class="hero-copy">
-                <span class="eyebrow" id="hero-eyebrow">FOOD TIME MACHINE · 私人食光志</span>
+                <span class="eyebrow" id="hero-eyebrow">食光志</span>
                 <h1 class="display-title" id="hero-title">每一餐，<br><em>都是时光坐标。</em></h1>
                 <p id="hero-desc">收藏沿途的风景与烟火，让照片、味道和地点在时间里彼此相连。不必赶路，回味本身就是一场旅行。</p>
                 <div class="hero-actions">
@@ -141,43 +141,74 @@
                         <span data-icon="map-pin"></span><span id="hero-nearby-label">附近觅食</span>
                     </button>
                 </div>
-                <div class="hero-footnote" id="hero-footnote">本地与云端双模式，回忆始终属于你</div>
+                <div class="hero-footnote" id="hero-footnote">记录默认保存在本地，可随时导出</div>
             </div>
             <div class="hero-memory" aria-label="最新食光">
                 <div class="hero-spotlight" id="hero-spotlight" aria-live="polite"></div>
             </div>
         </section>
 
-        <section class="map-section motion-reveal" id="main-map-section">
-            <div class="map-header-bar">
-                <div class="map-title-tag">
-                    <span data-icon="map"></span>
-                    <span>探索足迹地图</span>
-                </div>
-                <div class="map-actions-toggle">
-                    <button class="btn btn-xs btn-ghost" id="btn-map-highscore" onclick="toggleMapHighScore()" title="只看评分≥4的高分店">
-                        <span>⭐</span>
-                        <span id="map-highscore-text">只看高分</span>
-                    </button>
-                    <button class="btn btn-xs btn-ghost" id="btn-toggle-map-fold" onclick="toggleMapFold()" title="折叠/展开地图">
-                        <span data-icon="chevron-down" id="map-fold-icon"></span>
-                        <span id="map-fold-text">收起地图</span>
-                    </button>
-                    <button class="btn btn-xs btn-ghost" onclick="toggleMapFullscreen()" title="全屏浏览">
-                        <span>⛶ 全屏</span>
-                    </button>
+        <section class="content-section album-section" aria-labelledby="records-title">
+            <div class="section-header">
+                <h2 class="section-title" id="records-title">最近食光</h2>
+                <div class="album-actions">
+                <button class="btn btn-ghost btn-sm" id="btn-open-share" onclick="ShareLinkModule.open()" title="生成只读分享链接给好友">分享</button>
+                <button class="btn btn-ghost btn-sm" id="btn-sort-distance" onclick="toggleDistanceSort()" title="按距离当前位置由近到远排序" aria-pressed="false">离我最近</button>
+                <button class="btn btn-ghost btn-sm" id="btn-clear-demo" style="display:none" onclick="clearDemoData()">清空示例</button>
+                <button class="btn btn-ghost btn-sm" onclick="handleFeature('timeline')" id="btn-all-records">查看全部 →</button>
                 </div>
             </div>
-            <div id="footprint-map" class="footprint-map"></div>
-            <div class="map-empty" id="map-empty" style="display:none">
-                <div class="map-empty-icon" data-icon="map"></div>
-                <p>添加带 GPS 的照片，足迹会自动标记在地图上</p>
+            <div class="album-toolbar">
+                <label class="album-search">
+                    <span data-icon="search" aria-hidden="true"></span>
+                    <input type="search" id="record-search" placeholder="搜索地点、标题或标签" autocomplete="off" aria-label="搜索足迹" oninput="setRecordSearch(this.value)" onsearch="setRecordSearch(this.value)" onkeydown="if(event.key==='Escape'){event.stopPropagation();clearRecordSearch();this.blur();}">
+                    <button type="button" id="btn-clear-search" aria-label="清除搜索" onclick="clearRecordSearch(true)" hidden>✕</button>
+                </label>
+            </div>
+            <div class="photo-grid motion-results" id="photo-grid"></div>
+            <button type="button" class="btn btn-ghost album-load-more" id="btn-load-more" onclick="loadMoreRecords()" hidden>显示更多</button>
+            <div class="empty motion-results" id="empty" style="display:none">
+                <div class="empty-icon" id="empty-icon" data-icon="camera"></div>
+                <h3 id="empty-title">开始你的记录之旅</h3>
+                <p id="empty-desc">记录生活中的美好瞬间，让回忆永不褪色</p>
+                <div class="album-empty-actions" id="demo-actions">
+                    <button type="button" class="btn btn-primary" id="btn-start-record" onclick="openModal('add')">添加第一条记录</button>
+                    <button type="button" class="btn btn-ghost" id="btn-load-demo" onclick="loadDemoData()">查看示例</button>
+                </div>
+                <button type="button" class="btn btn-ghost" id="btn-reset-record-filter" hidden onclick="resetRecordResults()">查看全部足迹</button>
+            </div>
+        </section>
+
+        <section class="map-section motion-reveal" id="main-map-section" aria-labelledby="map-heading">
+            <div class="map-header-bar">
+                <div class="map-heading" role="button" tabindex="0" aria-label="展开或收起地图" onclick="toggleMapFold()" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();toggleMapFold();}">
+                    <h2 id="map-heading">足迹地图</h2>
+                    <p id="map-summary">0 个地点</p>
+                </div>
+                <button type="button" class="btn btn-ghost btn-sm" id="btn-toggle-map-fold" onclick="toggleMapFold()" aria-controls="map-panel" aria-expanded="true">
+                    <span data-icon="chevron-up" id="map-fold-icon" aria-hidden="true"></span>
+                    <span id="map-fold-text">收起地图</span>
+                </button>
+            </div>
+            <div id="map-panel">
+                <div class="map-actions-toggle">
+                    <button type="button" class="btn btn-ghost btn-sm" id="btn-map-highscore" onclick="toggleMapHighScore()" aria-pressed="false">
+                        <span aria-hidden="true">★</span><span id="map-highscore-text">只看高分</span>
+                    </button>
+                    <button type="button" class="btn btn-ghost btn-sm" id="btn-map-fullscreen" onclick="toggleMapFullscreen()">全屏</button>
+                </div>
+                <div id="footprint-map" class="footprint-map"></div>
+                <div class="map-empty" id="map-empty" style="display:none">
+                    <span data-icon="map-pin" aria-hidden="true"></span>
+                    <p id="map-empty-message">添加足迹时选择地点，就能在地图上看到它。</p>
+                    <button type="button" class="btn btn-ghost btn-sm" id="btn-map-empty-action" onclick="handleMapEmptyAction()">添加记录</button>
+                </div>
             </div>
         </section>
 
         <section class="content-section">
             <div class="together-banner" id="together-banner" style="display:none">
-                <div class="together-heart">💕</div>
+                <div class="together-heart" data-icon="heart"></div>
                 <div class="together-text">
                     <div class="together-label" id="together-label">我们在一起</div>
                     <div class="together-days" id="together-days">第 1 天</div>
@@ -199,49 +230,37 @@
                 </div>
             </div>
 
-            <!-- Curated Lifestyle & Explorer Hub (Zero Ugly Scrollbar) -->
-            <div class="explorer-hub" style="margin-bottom: 24px;">
-                <!-- 4 核心大展馆 -->
-                <div class="hub-hero-grid">
-                    <button type="button" class="hub-card" data-feature="map" onclick="handleFeature('map')">
-                        <div data-icon="map"></div>
-                        <div><div class="hub-card-title">足迹地图</div><div class="hub-card-desc">查看标记与路线</div></div>
-                    </button>
-                    <button type="button" class="hub-card" data-feature="globe" onclick="GlobeConquest.open()">
-                        <div data-icon="globe-2"></div>
-                        <div><div class="hub-card-title">3D 点亮地球</div><div class="hub-card-desc">细密地级市浮雕</div></div>
-                    </button>
-                    <button type="button" class="hub-card" data-feature="passport" onclick="PassportModule.open()">
-                        <div data-icon="stamp"></div>
-                        <div><div class="hub-card-title">通关护照本</div><div class="hub-card-desc">城市复古海关印章</div></div>
-                    </button>
-                    <button type="button" class="hub-card" data-feature="badges" onclick="BadgesModule.open()">
-                        <div data-icon="award"></div>
-                        <div><div class="hub-card-title">成就勋章</div><div class="hub-card-desc">8阶旅行家里程碑</div></div>
-                    </button>
+            <section class="explorer-hub" aria-labelledby="tools-title">
+                <h2 id="tools-title" class="section-title">食光工具</h2>
+                <div class="hub-tool-dock hub-tool-quick">
+                    <button type="button" class="feature-pill-btn" data-feature="food-wheel" onclick="FoodWheel.open()"><span class="pill-icon-box" data-icon="dices"></span><span>今天吃什么</span></button>
+                    <button type="button" class="feature-pill-btn" data-feature="nearby" onclick="NearbyFood.open()"><span class="pill-icon-box" data-icon="utensils"></span><span id="nearby-pill-label">附近觅食</span></button>
+                    <button type="button" class="feature-pill-btn" data-feature="timeline" onclick="handleFeature('timeline')"><span class="pill-icon-box" data-icon="calendar"></span><span>时光轨迹</span></button>
                 </div>
-
-                <!-- 灵动生活实用工具组 (高颜值微拟态微动效) -->
-                <div class="hub-tool-dock" aria-label="食光工具">
-                    <button type="button" class="feature-pill-btn pill-amber" data-feature="food-wheel" onclick="FoodWheel.open()"><span class="pill-icon-box" data-icon="dices"></span><span>今天吃什么</span></button>
-                    <button type="button" class="feature-pill-btn pill-amber" data-feature="nearby" onclick="NearbyFood.open()"><span class="pill-icon-box" data-icon="utensils"></span><span id="nearby-pill-label">附近觅食</span></button>
-                    <button type="button" class="feature-pill-btn pill-amber" data-feature="food-rank" onclick="handleFeature('food-rank')"><span class="pill-icon-box" data-icon="trophy"></span><span id="food-rank-pill-label">城市美食榜</span></button>
-                    <button type="button" class="feature-pill-btn pill-emerald" data-feature="packing" onclick="PackingListModule.open()"><span class="pill-icon-box" data-icon="briefcase"></span><span>行前清单</span></button>
-                    <button type="button" class="feature-pill-btn pill-sky" data-feature="replay" onclick="handleFeature('replay')"><span class="pill-icon-box" data-icon="play-circle"></span><span>轨迹回放</span></button>
-                    <button type="button" class="feature-pill-btn pill-rose" data-feature="timeline" onclick="handleFeature('timeline')"><span class="pill-icon-box" data-icon="calendar"></span><span>时光轨迹</span></button>
-                    <button type="button" class="feature-pill-btn pill-sky" data-feature="cities" onclick="handleFeature('cities')"><span class="pill-icon-box" data-icon="building-2"></span><span>城市排行</span></button>
-                    <button type="button" class="feature-pill-btn pill-purple" data-feature="ai-story" onclick="handleFeature('ai-story')"><span class="pill-icon-box" data-icon="sparkles"></span><span>AI游记</span></button>
-                    <button type="button" class="feature-pill-btn pill-amber" data-feature="expense" onclick="handleFeature('expense')"><span class="pill-icon-box" data-icon="wallet"></span><span>花费账单</span></button>
-                    <button type="button" class="feature-pill-btn pill-emerald" data-feature="ingredients" onclick="handleFeature('ingredients')"><span class="pill-icon-box" data-icon="salad"></span><span>美食食材</span></button>
-                    <button type="button" class="feature-pill-btn pill-sky" data-feature="stats" onclick="handleFeature('stats')"><span class="pill-icon-box" data-icon="bar-chart-3"></span><span>足迹报告</span></button>
-                    <button type="button" class="feature-pill-btn" data-feature="export" onclick="handleFeature('export')"><span class="pill-icon-box" data-icon="package"></span><span>数据导出</span></button>
-                </div>
-            </div>
+                <details class="tools-disclosure">
+                    <summary id="more-tools-label">更多工具</summary>
+                    <div class="hub-tool-dock">
+                        <button type="button" class="feature-pill-btn" data-feature="map" onclick="handleFeature('map')"><span class="pill-icon-box" data-icon="map"></span><span class="hub-card-title">足迹地图</span><span class="hub-card-desc">查看标记与路线</span></button>
+                        <button type="button" class="feature-pill-btn" data-feature="globe" onclick="GlobeConquest.open()"><span class="pill-icon-box" data-icon="globe-2"></span><span class="hub-card-title">3D 地球</span><span class="hub-card-desc">按城市查看足迹</span></button>
+                        <button type="button" class="feature-pill-btn" data-feature="passport" onclick="PassportModule.open()"><span class="pill-icon-box" data-icon="stamp"></span><span class="hub-card-title">通关护照</span><span class="hub-card-desc">城市印章收藏</span></button>
+                        <button type="button" class="feature-pill-btn" data-feature="badges" onclick="BadgesModule.open()"><span class="pill-icon-box" data-icon="award"></span><span class="hub-card-title">成就</span><span class="hub-card-desc">旅行里程碑</span></button>
+                        <button type="button" class="feature-pill-btn" data-feature="food-rank" onclick="handleFeature('food-rank')"><span class="pill-icon-box" data-icon="trophy"></span><span class="hub-card-title">美食榜</span><span class="hub-card-desc">城市美食榜</span></button>
+                        <button type="button" class="feature-pill-btn" data-feature="packing" onclick="PackingListModule.open()"><span class="pill-icon-box" data-icon="briefcase"></span><span class="hub-card-title">行前清单</span><span class="hub-card-desc">出发前检查</span></button>
+                        <button type="button" class="feature-pill-btn" data-feature="replay" onclick="handleFeature('replay')"><span class="pill-icon-box" data-icon="play-circle"></span><span class="hub-card-title">轨迹回放</span><span class="hub-card-desc">重看走过的路线</span></button>
+                        <button type="button" class="feature-pill-btn" data-feature="cities" onclick="handleFeature('cities')"><span class="pill-icon-box" data-icon="building-2"></span><span class="hub-card-title">城市排行</span><span class="hub-card-desc">按足迹统计</span></button>
+                        <button type="button" class="feature-pill-btn" data-feature="ai-story" onclick="handleFeature('ai-story')"><span class="pill-icon-box" data-icon="sparkles"></span><span class="hub-card-title">游记草稿</span><span class="hub-card-desc">AI 帮你整理</span></button>
+                        <button type="button" class="feature-pill-btn" data-feature="expense" onclick="handleFeature('expense')"><span class="pill-icon-box" data-icon="wallet"></span><span class="hub-card-title">花费</span><span class="hub-card-desc">旅途账单</span></button>
+                        <button type="button" class="feature-pill-btn" data-feature="ingredients" onclick="handleFeature('ingredients')"><span class="pill-icon-box" data-icon="salad"></span><span class="hub-card-title">食材清单</span><span class="hub-card-desc">记录想做的菜</span></button>
+                        <button type="button" class="feature-pill-btn" data-feature="stats" onclick="handleFeature('stats')"><span class="pill-icon-box" data-icon="bar-chart-3"></span><span class="hub-card-title">足迹报告</span><span class="hub-card-desc">回顾这段时间</span></button>
+                        <button type="button" class="feature-pill-btn" data-feature="export" onclick="handleFeature('export')"><span class="pill-icon-box" data-icon="package"></span><span class="hub-card-title">导出</span><span class="hub-card-desc">备份数据与照片</span></button>
+                    </div>
+                </details>
+            </section>
 
             <!-- Couple Tools Section (Only shown when Couple Mode is active) -->
             <div class="couple-tools-section" id="couple-tools-section" style="display:none">
                 <div class="couple-section-title">
-                    <span>💕</span><span>情侣时光专属工具</span>
+                    <span></span><span>情侣时光专属工具</span>
                 </div>
                 <div class="couple-tools-grid">
                     <div class="couple-tool-card" onclick="handleFeature('anniversary')">
@@ -282,26 +301,9 @@
                 </div>
             </div>
 
-            <div class="section-header">
-                <div class="section-title" id="records-title">📸 最近足迹</div>
-                <button class="btn btn-ghost btn-sm" id="btn-open-share" onclick="ShareLinkModule.open()" title="生成只读分享链接给好友">🔗 分享</button>
-                <button class="btn btn-ghost btn-sm" id="btn-sort-distance" onclick="toggleDistanceSort()" title="按距离当前位置由近到远排序">📍 离我最近</button>
-                <button class="btn btn-ghost btn-sm" id="btn-clear-demo" style="display:none" onclick="clearDemoData()">🧹 清空示例数据</button>
-                <button class="btn btn-ghost btn-sm" onclick="handleFeature('timeline')" id="btn-all-records">查看全部 →</button>
-            </div>
-            <div class="photo-grid motion-results" id="photo-grid"></div>
-            <div class="empty motion-results" id="empty" style="display:none">
-                <div class="empty-icon" id="empty-icon">📷</div>
-                <h3 id="empty-title">开始你的记录之旅</h3>
-                <p id="empty-desc">记录生活中的美好瞬间，让回忆永不褪色</p>
-                <div id="demo-actions">
-                    <button class="btn btn-primary" id="btn-load-demo" onclick="loadDemoData()"><span>✨</span><span>加载示例数据</span></button>
-                    <p style="font-size:12px;color:var(--text-muted);margin-top:10px;margin-bottom:0">体验完整功能，数据仅保存在本机浏览器</p>
-                </div>
-            </div>
         </section>
 
-        <button class="fab" onclick="openModal('add')" id="fab-add" title="添加记录">
+        <button class="fab" onclick="openModal('add')" id="fab-add" title="添加记录" aria-label="添加记录">
             <span class="fab-icon">+</span>
         </button>
     </div>
@@ -311,23 +313,23 @@
         <div class="modal" style="max-width: 600px;">
             <div class="modal-header">
                 <div>
-                    <div class="modal-title" id="modal-add-title">📸 记录精彩足迹</div>
-                    <div style="font-size:12px;color:var(--text-muted);margin-top:2px;" id="modal-add-subtitle">定格旅途风景与烟火美味，生成专属时光记忆</div>
+                    <div class="modal-title" id="modal-add-title">添加记录</div>
+                    <div style="font-size:12px;color:var(--text-muted);margin-top:2px;" id="modal-add-subtitle">选几张照片，写几句话，留下这一刻。</div>
                 </div>
                 <button class="modal-close" aria-label="关闭" onclick="closeModal('add')">✕</button>
             </div>
             <div class="modal-body">
                 <div class="form-group">
                     <div class="form-label" style="display:flex;justify-content:space-between;align-items:center;">
-                        <span id="label-add-photos">📷 添加照片</span>
+                        <span id="label-add-photos">添加照片</span>
                         <span style="font-size:11px;color:var(--text-muted);" id="hint-multi-photos">支持多图 1、4、9 宫格呈现</span>
                     </div>
                     <div class="upload-tabs">
                         <button type="button" class="upload-tab active" data-tab="local" onclick="switchUploadTab('local')">
-                            <span>📁</span><span id="tab-btn-local">本地多图上传</span>
+                            <span data-icon="package"></span><span id="tab-btn-local">本地多图上传</span>
                         </button>
                         <button type="button" class="upload-tab" data-tab="url" onclick="switchUploadTab('url')">
-                            <span>🔗</span><span id="tab-btn-url">网络图片直链</span>
+                            <span data-icon="globe"></span><span id="tab-btn-url">网络图片直链</span>
                         </button>
                     </div>
                     <div class="upload-tab-content active" id="tab-local">
@@ -336,23 +338,23 @@
                             <input type="file" id="folder-input" webkitdirectory style="display:none">
                             <input type="file" id="gallery-input" multiple accept="image/*" style="display:none">
                             <input type="file" id="camera-input" accept="image/*" capture="environment" style="display:none">
-                            <div class="upload-zone-icon">📸</div>
+                            <div class="upload-zone-icon"></div>
                             <h4 id="dropzone-title">点击或拖拽照片到此处上传</h4>
                             <p id="dropzone-desc">支持 JPG、PNG、GIF、WebP · 支持同时多选多张 · 支持截图粘贴 (Ctrl+V)</p>
                             <div class="upload-zone-actions desktop-only">
                                 <button type="button" class="btn btn-primary" onclick="event.stopPropagation();document.getElementById('file-input').click()">
-                                    📁 批量选择照片
+                                    批量选择照片
                                 </button>
                                 <button type="button" class="btn btn-ghost" onclick="event.stopPropagation();document.getElementById('folder-input').click()">
-                                    📂 导入文件夹
+                                    导入文件夹
                                 </button>
                             </div>
                             <div class="upload-zone-actions mobile-only">
                                 <button type="button" class="btn btn-primary" onclick="event.stopPropagation();document.getElementById('gallery-input').click()">
-                                    🖼️ 打开相册
+                                    打开相册
                                 </button>
                                 <button type="button" class="btn btn-ghost" onclick="event.stopPropagation();document.getElementById('camera-input').click()">
-                                    📸 现场拍照
+                                    现场拍照
                                 </button>
                             </div>
                         </div>
@@ -360,7 +362,7 @@
                     <div class="upload-tab-content" id="tab-url">
                         <div class="url-upload-zone">
                             <div style="margin-bottom:14px">
-                                <div class="form-label" style="margin-bottom:8px;" id="label-url-single">🔗 单张图片直链添加</div>
+                                <div class="form-label" style="margin-bottom:8px;" id="label-url-single">单张图片直链添加</div>
                                 <div style="display:flex;gap:8px">
                                     <input type="text" class="form-input" id="url-input" placeholder="输入图片直链地址 (http:// 或 https://)" onkeypress="if(event.key==='Enter')addImagesByUrl()">
                                     <button type="button" class="btn btn-primary" onclick="addImagesByUrl()" style="white-space:nowrap;padding:0 20px;" id="btn-add-url">添加图片</button>
@@ -369,7 +371,7 @@
                             <div style="margin-bottom:14px">
                                 <div style="font-size:12px;color:var(--text-muted);margin-bottom:8px;" id="label-url-hosts">常用快捷图床：</div>
                                 <div style="display:flex;flex-wrap:wrap;gap:6px">
-                                    <span class="url-provider-tag" onclick="document.getElementById('url-input').value='https://';document.getElementById('url-input').focus()">🌐 自定义直链</span>
+                                    <span class="url-provider-tag" onclick="document.getElementById('url-input').value='https://';document.getElementById('url-input').focus()">自定义直链</span>
                                     <span class="url-provider-tag" onclick="document.getElementById('url-input').placeholder='https://i.imgur.com/xxxxx.jpg'">Imgur</span>
                                     <span class="url-provider-tag" onclick="document.getElementById('url-input').placeholder='https://s2.sm.ms/xxxxx.jpg'">SM.MS</span>
                                     <span class="url-provider-tag" onclick="document.getElementById('url-input').placeholder='https://raw.githubusercontent.com/...'">GitHub Raw</span>
@@ -380,11 +382,11 @@
                             </div>
                             <div style="padding:14px;background:var(--bg-card);border:1px solid var(--border);border-radius:var(--radius-sm)">
                                 <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px">
-                                    <div style="font-size:13px;font-weight:600;" id="label-url-batch">📋 批量导入多图链接</div>
+                                    <div style="font-size:13px;font-weight:600;" id="label-url-batch">批量导入多图链接</div>
                                     <span style="font-size:11px;color:var(--text-muted);">每行一个图片 URL</span>
                                 </div>
                                 <textarea class="form-textarea" id="batch-url-input" placeholder="https://example.com/photo1.jpg&#10;https://example.com/photo2.jpg" style="min-height:72px;font-size:12px;font-family:ui-monospace,monospace;"></textarea>
-                                <button type="button" class="btn btn-ghost btn-sm" style="margin-top:10px;width:100%;font-weight:600" onclick="addBatchUrls()" id="btn-batch-import">📥 一键批量添加多图</button>
+                                <button type="button" class="btn btn-ghost btn-sm" style="margin-top:10px;width:100%;font-weight:600" onclick="addBatchUrls()" id="btn-batch-import">一键批量添加多图</button>
                             </div>
                         </div>
                     </div>
@@ -396,63 +398,63 @@
                 </div>
 
                 <div class="form-group">
-                    <div class="form-label" id="label-record-type">🏷️ 足迹类型</div>
+                    <div class="form-label" id="label-record-type">足迹类型</div>
                     <div class="record-type-selector" style="display:flex;gap:8px;">
-                        <button type="button" class="record-type-btn active" id="type-btn-travel" onclick="selectRecordType('travel')" style="flex:1">✈️ 旅行探索</button>
-                        <button type="button" class="record-type-btn" id="type-btn-food" onclick="selectRecordType('food')" style="flex:1">🍜 美食寻味</button>
-                        <button type="button" class="record-type-btn" id="type-btn-love" onclick="selectRecordType('love')" style="flex:1">💕 专属回忆</button>
+                        <button type="button" class="record-type-btn active" id="type-btn-travel" onclick="selectRecordType('travel')" style="flex:1">旅行探索</button>
+                        <button type="button" class="record-type-btn" id="type-btn-food" onclick="selectRecordType('food')" style="flex:1">美食寻味</button>
+                        <button type="button" class="record-type-btn" id="type-btn-love" onclick="selectRecordType('love')" style="flex:1">专属回忆</button>
                     </div>
                 </div>
 
                 <div class="form-group" id="group-couple-tag" style="display:none">
                     <label style="display:flex;align-items:center;gap:8px;cursor:pointer;user-select:none;padding:10px 14px;background:rgba(236,72,153,0.08);border:1px dashed rgba(236,72,153,0.35);border-radius:10px">
                         <input type="checkbox" id="input-is-couple" style="accent-color:#EC4899;width:18px;height:18px">
-                        <span style="font-size:13px;color:var(--text);font-weight:600">💕 标记为情侣双人专属回忆</span>
+                        <span style="font-size:13px;color:var(--text);font-weight:600">标记为情侣双人专属回忆</span>
                     </label>
                 </div>
 
                 <div class="form-group">
-                    <div class="form-label" id="label-title">✏️ 旅行标题</div>
+                    <div class="form-label" id="label-title">旅行标题</div>
                     <input type="text" class="form-input" id="input-title" placeholder="给这次旅行起个名字">
                 </div>
 
                 <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-bottom:16px;">
                     <div class="form-group" style="margin-bottom:0;position:relative">
-                        <div class="form-label" id="label-location">📍 旅行地点</div>
+                        <div class="form-label" id="label-location">旅行地点</div>
                         <input type="text" class="form-input" id="input-location" placeholder="搜索旅行地点" oninput="debounceSearch()">
                         <div class="search-results" id="search-results"></div>
                     </div>
                     <div class="form-group" style="margin-bottom:0;">
-                        <div class="form-label" id="label-date">📅 日期</div>
+                        <div class="form-label" id="label-date">日期</div>
                         <input type="date" class="form-input" id="input-date">
                     </div>
                 </div>
 
                 <div id="group-food-extra" style="display:none;grid-template-columns:1fr 1fr;gap:12px;margin-bottom:16px;">
                     <div class="form-group" style="margin-bottom:0;" id="group-rating">
-                        <div class="form-label" id="label-rating">⭐ 评分推荐</div>
+                        <div class="form-label" id="label-rating">评分推荐</div>
                         <select class="form-select" id="input-rating">
-                            <option value="5">⭐⭐⭐⭐⭐ 5分 · 绝顶美味</option>
-                            <option value="4">⭐⭐⭐⭐ 4分 · 值得推荐</option>
-                            <option value="3">⭐⭐⭐ 3分 · 口味尚可</option>
-                            <option value="2">⭐⭐ 2分 · 普通平庸</option>
-                            <option value="1">⭐ 1分 · 避坑拔草</option>
+                            <option value="5">5分 · 绝顶美味</option>
+                            <option value="4">4分 · 值得推荐</option>
+                            <option value="3">3分 · 口味尚可</option>
+                            <option value="2">2分 · 普通平庸</option>
+                            <option value="1">1分 · 避坑拔草</option>
                         </select>
                     </div>
                     <div class="form-group" style="margin-bottom:0;" id="group-price">
-                        <div class="form-label" id="label-price">💰 人均消费 (元)</div>
+                        <div class="form-label" id="label-price">人均消费 (元)</div>
                         <input type="number" class="form-input" id="input-price" placeholder="例如: 88">
                     </div>
                 </div>
 
                 <div class="form-group">
-                    <div class="form-label" id="label-desc">📝 旅途心得与故事</div>
+                    <div class="form-label" id="label-desc">旅途心得与故事</div>
                     <textarea class="form-textarea" id="input-desc" placeholder="写下这一刻的心情、路过的风景或是难忘的人事物..." style="min-height:80px;line-height:1.6;"></textarea>
                 </div>
             </div>
             <div class="modal-footer">
                 <button type="button" class="btn btn-ghost" onclick="closeModal('add')" id="btn-cancel-add">取消</button>
-                <button type="button" class="btn btn-primary" onclick="saveRecord()" style="padding:10px 28px;font-weight:700;" id="btn-save-record">✨ 保存珍贵足迹</button>
+                <button type="button" class="btn btn-primary" onclick="saveRecord()" style="padding:10px 28px;font-weight:700;" id="btn-save-record">保存记录</button>
             </div>
         </div>
     </div>
@@ -498,15 +500,15 @@
             </div>
             <div class="modal-body">
                 <div class="form-group">
-                    <div class="form-label">👤 用户名</div>
+                    <div class="form-label">用户名</div>
                     <input type="text" class="form-input" id="auth-username" placeholder="输入用户名（3-32个字符）" minlength="3" maxlength="32">
                 </div>
                 <div class="form-group">
-                    <div class="form-label">🔒 密码</div>
+                    <div class="form-label">密码</div>
                     <input type="password" class="form-input" id="auth-password" placeholder="输入密码（至少6位）" minlength="6">
                 </div>
                 <div class="form-group" id="auth-confirm-group" style="display:none">
-                    <div class="form-label">🔒 确认密码</div>
+                    <div class="form-label">确认密码</div>
                     <input type="password" class="form-input" id="auth-confirm-password" placeholder="再次输入密码" minlength="6">
                 </div>
                 <div id="auth-error" style="color:#EF4444;font-size:13px;margin-bottom:12px;display:none"></div>
@@ -544,7 +546,8 @@
             localStorage.setItem('lang', window.currentLang);
             applyLang();
             render();
-            toast(window.currentLang === 'zh' ? '🌐 已切换到中文' : '🌐 Switched to English');
+            initMainMap();
+            toast(window.currentLang === 'zh' ? '已切换到中文' : 'Switched to English');
         }
 
         function applyLang() {
@@ -584,7 +587,7 @@
                 badges: [isEn ? 'Achievements' : '成就勋章', isEn ? '8-tier milestones' : '8阶旅行家里程碑']
             };
             Object.entries(hubCopy).forEach(([feature, copy]) => {
-                const card = document.querySelector(`.hub-card[data-feature="${feature}"]`);
+                const card = document.querySelector(`.feature-pill-btn[data-feature="${feature}"]`);
                 const title = card && card.querySelector('.hub-card-title');
                 const desc = card && card.querySelector('.hub-card-desc');
                 if (title) title.textContent = copy[0];
@@ -599,7 +602,8 @@
                 stats: isEn ? 'Footprint Report' : '足迹报告', export: isEn ? 'Export' : '数据导出'
             };
             Object.entries(toolLabels).forEach(([feature, label]) => {
-                const node = document.querySelector(`.feature-pill-btn[data-feature="${feature}"] span:last-child`);
+                const button = document.querySelector(`.feature-pill-btn[data-feature="${feature}"]`);
+                const node = button && (button.querySelector('.hub-card-title') || button.querySelector('span:last-child'));
                 if (node) node.textContent = label;
             });
 
@@ -611,7 +615,7 @@
 
             // Hero 与列表操作
             const heroEyebrow = document.getElementById('hero-eyebrow');
-            if (heroEyebrow) heroEyebrow.textContent = isEn ? 'FOOD TIME MACHINE · YOUR LIVING ARCHIVE' : 'FOOD TIME MACHINE · 私人食光志';
+            if (heroEyebrow) heroEyebrow.textContent = isEn ? 'FOOD TIME MACHINE · YOUR LIVING ARCHIVE' : '食光志';
             const heroTitle = document.getElementById('hero-title');
             if (heroTitle) heroTitle.innerHTML = isEn ? 'Every meal,<br><em>a place in time.</em>' : '每一餐，<br><em>都是时光坐标。</em>';
             const heroDesc = document.getElementById('hero-desc');
@@ -621,23 +625,32 @@
             const heroNearby = document.getElementById('hero-nearby-label');
             if (heroNearby) heroNearby.textContent = isEn ? 'Nearby eats' : '附近觅食';
             const heroFootnote = document.getElementById('hero-footnote');
-            if (heroFootnote) heroFootnote.textContent = isEn ? 'Local and cloud modes. Your memories stay yours.' : '本地与云端双模式，回忆始终属于你';
+            if (heroFootnote) heroFootnote.textContent = isEn ? 'Stored locally by default. Export anytime.' : '记录默认保存在本地，可随时导出';
 
             // 列表操作按钮
             const btnClearDemo = document.getElementById('btn-clear-demo');
-            if (btnClearDemo) btnClearDemo.textContent = isEn ? '🧹 Clear Demo Data' : '🧹 清空示例数据';
+            if (btnClearDemo) btnClearDemo.textContent = isEn ? 'Clear demo' : '清空示例';
             const btnLoadDemo = document.getElementById('btn-load-demo');
-            if (btnLoadDemo) btnLoadDemo.textContent = isEn ? '✨ Load Demo Data' : '✨ 加载示例数据';
+            if (btnLoadDemo) btnLoadDemo.textContent = isEn ? 'View demo' : '查看示例';
+            document.getElementById('more-tools-label').textContent = isEn ? 'More tools' : '更多工具';
+            document.getElementById('tools-title').textContent = isEn ? 'Tools' : '食光工具';
+            document.getElementById('btn-open-share').textContent = isEn ? 'Share' : '分享';
+            document.getElementById('btn-sort-distance').textContent = isEn ? 'Nearest' : '离我最近';
+            const searchInput = document.getElementById('record-search');
+            if (searchInput) searchInput.placeholder = isEn ? 'Search place, title or tag' : '搜索地点、标题或标签';
+            document.getElementById('btn-clear-search')?.setAttribute('aria-label', isEn ? 'Clear search' : '清除搜索');
+            document.getElementById('btn-start-record').textContent = isEn ? 'Add a record' : '添加记录';
+            document.getElementById('btn-reset-record-filter').textContent = isEn ? 'View all footprints' : '查看全部足迹';
             const btnViewAll = document.getElementById('btn-all-records');
             if (btnViewAll) btnViewAll.textContent = isEn ? 'View All →' : '查看全部 →';
 
             // 7. 添加记录弹窗 (Add Modal)
             const modalTitle = document.getElementById('modal-add-title');
-            if (modalTitle) modalTitle.textContent = isEn ? '📸 Add Footprint' : '📸 记录精彩足迹';
+            if (modalTitle) modalTitle.textContent = isEn ? 'Add record' : '添加记录';
             const modalSub = document.getElementById('modal-add-subtitle');
-            if (modalSub) modalSub.textContent = isEn ? 'Capture trips & culinary stories forever' : '定格旅途风景与烟火美味，生成专属时光记忆';
+            if (modalSub) modalSub.textContent = isEn ? 'Capture trips & culinary stories forever' : '选几张照片，写几句话，留下这一刻。';
             const labelPhotos = document.getElementById('label-add-photos');
-            if (labelPhotos) labelPhotos.textContent = isEn ? '📷 Add Photos' : '📷 添加照片';
+            if (labelPhotos) labelPhotos.textContent = isEn ? 'Add Photos' : '添加照片';
             const hintPhotos = document.getElementById('hint-multi-photos');
             if (hintPhotos) hintPhotos.textContent = isEn ? 'Supports 1, 4, 9 Mosaic Grid' : '支持多图 1、4、9 宫格呈现';
             const tabLocal = document.getElementById('tab-btn-local');
@@ -649,30 +662,30 @@
             const dropDesc = document.getElementById('dropzone-desc');
             if (dropDesc) dropDesc.textContent = isEn ? 'Supports JPG, PNG, GIF, WebP · Multi-files · Paste (Ctrl+V)' : '支持 JPG、PNG、GIF、WebP · 支持同时多选多张 · 支持截图粘贴 (Ctrl+V)';
             const labelType = document.getElementById('label-record-type');
-            if (labelType) labelType.textContent = isEn ? '🏷️ Footprint Category' : '🏷️ 足迹类型';
+            if (labelType) labelType.textContent = isEn ? 'Footprint Category' : '足迹类型';
 
             const btnT = document.getElementById('type-btn-travel');
-            if (btnT) btnT.textContent = isEn ? '✈️ Travel' : '✈️ 旅行探索';
+            if (btnT) btnT.textContent = isEn ? 'Travel' : '旅行探索';
             const btnF = document.getElementById('type-btn-food');
-            if (btnF) btnF.textContent = isEn ? '🍜 Food' : '🍜 美食寻味';
+            if (btnF) btnF.textContent = isEn ? 'Food' : '美食寻味';
             const btnL = document.getElementById('type-btn-love');
-            if (btnL) btnL.textContent = isEn ? '💕 Memories' : '💕 专属回忆';
+            if (btnL) btnL.textContent = isEn ? 'Memories' : '专属回忆';
 
             const labelDate = document.getElementById('label-date');
-            if (labelDate) labelDate.textContent = isEn ? '📅 Date' : '📅 日期';
+            if (labelDate) labelDate.textContent = isEn ? 'Date' : '日期';
             const labelRating = document.getElementById('label-rating');
-            if (labelRating) labelRating.textContent = isEn ? '⭐ Rating' : '⭐ 评分推荐';
+            if (labelRating) labelRating.textContent = isEn ? 'Rating' : '评分推荐';
             const labelPrice = document.getElementById('label-price');
-            if (labelPrice) labelPrice.textContent = isEn ? '💰 Price (¥)' : '💰 人均消费 (元)';
+            if (labelPrice) labelPrice.textContent = isEn ? 'Price (¥)' : '人均消费 (元)';
             const labelDesc = document.getElementById('label-desc');
-            if (labelDesc) labelDesc.textContent = isEn ? '📝 Travel Story & Notes' : '📝 旅途心得与故事';
+            if (labelDesc) labelDesc.textContent = isEn ? 'Travel Story & Notes' : '旅途心得与故事';
             const inputDesc = document.getElementById('input-desc');
             if (inputDesc) inputDesc.placeholder = isEn ? 'Share the feelings, scenes and moments...' : '写下这一刻的心情、路过的风景或是难忘的人事物...';
 
             const btnCancel = document.getElementById('btn-cancel-add');
             if (btnCancel) btnCancel.textContent = isEn ? 'Cancel' : '取消';
             const btnSave = document.getElementById('btn-save-record');
-            if (btnSave) btnSave.textContent = isEn ? '✨ Save Footprint' : '✨ 保存珍贵足迹';
+            if (btnSave) btnSave.textContent = isEn ? 'Save record' : '保存记录';
 
             const fab = document.getElementById('fab-add');
             if (fab) fab.title = isEn ? 'Add Footprint' : '记录足迹';
@@ -705,14 +718,14 @@
         // ========== Config ==========
         const MODE_TEXT = {
             zh: {
-                travel: { badge:'记录旅行的每一刻', title:'用<span class="hero-gradient">食光机</span>记录<br>你的旅行', desc:'记录每一次旅行，探索世界的美好', recordsTitle:'📸 我的旅行', emptyIcon:'✈️', emptyTitle:'还没有旅行记录', emptyDesc:'点击添加开始记录你的旅行', modalTitle:'添加旅行记录', labelTitle:'✏️ 旅行标题', titlePlaceholder:'给这次旅行起个名字', labelLocation:'📍 旅行地点', locationPlaceholder:'搜索旅行地点', stat1:'✈️ 旅行', stat2:'📍 地点', stat3:'📸 照片', featuresTitle:'✨ 旅行功能' },
-                food: { badge:'发现美食的每一刻', title:'用<span class="hero-gradient">味蕾</span>记录<br>你的美食', desc:'发现美食，留下味蕾记忆', recordsTitle:'🍽️ 我的美食', emptyIcon:'🍜', emptyTitle:'还没有美食记录', emptyDesc:'点击添加开始记录美食', modalTitle:'添加美食记录', labelTitle:'✏️ 美食名称', titlePlaceholder:'给这道美食起个名字', labelLocation:'📍 餐厅地址', locationPlaceholder:'搜索餐厅地址', stat1:'🍜 美食', stat2:'🍽️ 餐厅', stat3:'📸 照片', featuresTitle:'✨ 美食功能' },
-                love: { badge:'记录甜蜜的每一刻', title:'用<span class="hero-gradient">爱</span>记录<br>你们的故事', desc:'记录甜蜜时光，珍藏美好回忆', recordsTitle:'💕 我们的回忆', emptyIcon:'💕', emptyTitle:'还没有甜蜜记录', emptyDesc:'点击添加开始记录故事', modalTitle:'添加甜蜜记录', labelTitle:'✏️ 回忆标题', titlePlaceholder:'给这段回忆起个名字', labelLocation:'📍 约会地点', locationPlaceholder:'搜索约会地点', stat1:'💕 回忆', stat2:'📍 地点', stat3:'📸 照片', featuresTitle:'✨ 情侣功能' }
+                travel: { badge:'记录旅行的每一刻', title:'用<span class="hero-gradient">食光机</span>记录<br>你的旅行', desc:'记录每一次旅行，探索世界的美好', recordsTitle:'我的旅行', emptyIcon:'', emptyTitle:'还没有旅行记录', emptyDesc:'点击添加开始记录你的旅行', modalTitle:'添加旅行记录', labelTitle:'旅行标题', titlePlaceholder:'给这次旅行起个名字', labelLocation:'旅行地点', locationPlaceholder:'搜索旅行地点', stat1:'旅行', stat2:'地点', stat3:'照片', featuresTitle:'旅行功能' },
+                food: { badge:'发现美食的每一刻', title:'用<span class="hero-gradient">味蕾</span>记录<br>你的美食', desc:'发现美食，留下味蕾记忆', recordsTitle:'我的美食', emptyIcon:'', emptyTitle:'还没有美食记录', emptyDesc:'点击添加开始记录美食', modalTitle:'添加美食记录', labelTitle:'美食名称', titlePlaceholder:'给这道美食起个名字', labelLocation:'餐厅地址', locationPlaceholder:'搜索餐厅地址', stat1:'美食', stat2:'餐厅', stat3:'照片', featuresTitle:'美食功能' },
+                love: { badge:'记录甜蜜的每一刻', title:'用<span class="hero-gradient">爱</span>记录<br>你们的故事', desc:'记录甜蜜时光，珍藏美好回忆', recordsTitle:'我们的回忆', emptyIcon:'', emptyTitle:'还没有甜蜜记录', emptyDesc:'点击添加开始记录故事', modalTitle:'添加甜蜜记录', labelTitle:'回忆标题', titlePlaceholder:'给这段回忆起个名字', labelLocation:'约会地点', locationPlaceholder:'搜索约会地点', stat1:'回忆', stat2:'地点', stat3:'照片', featuresTitle:'情侣功能' }
             },
             en: {
-                travel: { badge:'Record every trip', title:'Record your travels with<br><span class="hero-gradient">Footprint</span>', desc:'Capture every journey and keep the route behind each photo.', recordsTitle:'📸 My Trips', emptyIcon:'✈️', emptyTitle:'No trips yet', emptyDesc:'Add your first travel record to start the map.', modalTitle:'Add Travel Record', labelTitle:'✏️ Trip title', titlePlaceholder:'Name this trip', labelLocation:'📍 Destination', locationPlaceholder:'Search destination', stat1:'✈️ Trips', stat2:'📍 Places', stat3:'📸 Photos', featuresTitle:'✨ Travel Tools' },
-                food: { badge:'Capture every good meal', title:'Record your food finds with<br><span class="hero-gradient">Taste</span>', desc:'Track restaurants, ratings, prices, tags and food memories.', recordsTitle:'🍽️ My Food', emptyIcon:'🍜', emptyTitle:'No food records yet', emptyDesc:'Add your first dish or restaurant.', modalTitle:'Add Food Record', labelTitle:'✏️ Dish or restaurant', titlePlaceholder:'Name this food record', labelLocation:'📍 Restaurant address', locationPlaceholder:'Search restaurant address', stat1:'🍜 Foods', stat2:'🍽️ Restaurants', stat3:'📸 Photos', featuresTitle:'✨ Food Tools' },
-                love: { badge:'Keep every shared moment', title:'Record your story with<br><span class="hero-gradient">Love</span>', desc:'Save dates, anniversaries, notes and shared places.', recordsTitle:'💕 Our Memories', emptyIcon:'💕', emptyTitle:'No memories yet', emptyDesc:'Add your first shared memory.', modalTitle:'Add Memory', labelTitle:'✏️ Memory title', titlePlaceholder:'Name this memory', labelLocation:'📍 Date location', locationPlaceholder:'Search date location', stat1:'💕 Memories', stat2:'📍 Places', stat3:'📸 Photos', featuresTitle:'✨ Couple Tools' }
+                travel: { badge:'Record every trip', title:'Record your travels with<br><span class="hero-gradient">Footprint</span>', desc:'Capture every journey and keep the route behind each photo.', recordsTitle:'My Trips', emptyIcon:'', emptyTitle:'No trips yet', emptyDesc:'Add your first travel record to start the map.', modalTitle:'Add Travel Record', labelTitle:'Trip title', titlePlaceholder:'Name this trip', labelLocation:'Destination', locationPlaceholder:'Search destination', stat1:'Trips', stat2:'Places', stat3:'Photos', featuresTitle:'Travel Tools' },
+                food: { badge:'Capture every good meal', title:'Record your food finds with<br><span class="hero-gradient">Taste</span>', desc:'Track restaurants, ratings, prices, tags and food memories.', recordsTitle:'My Food', emptyIcon:'', emptyTitle:'No food records yet', emptyDesc:'Add your first dish or restaurant.', modalTitle:'Add Food Record', labelTitle:'Dish or restaurant', titlePlaceholder:'Name this food record', labelLocation:'Restaurant address', locationPlaceholder:'Search restaurant address', stat1:'Foods', stat2:'Restaurants', stat3:'Photos', featuresTitle:'Food Tools' },
+                love: { badge:'Keep every shared moment', title:'Record your story with<br><span class="hero-gradient">Love</span>', desc:'Save dates, anniversaries, notes and shared places.', recordsTitle:'Our Memories', emptyIcon:'', emptyTitle:'No memories yet', emptyDesc:'Add your first shared memory.', modalTitle:'Add Memory', labelTitle:'Memory title', titlePlaceholder:'Name this memory', labelLocation:'Date location', locationPlaceholder:'Search date location', stat1:'Memories', stat2:'Places', stat3:'Photos', featuresTitle:'Couple Tools' }
             }
         };
 
@@ -733,41 +746,41 @@
         }
 
         const MODES = {
-            travel: { icon:'✈️', badge:'记录旅行的每一刻', title:'用<span class="hero-gradient">食光机</span>记录<br>你的旅行', desc:'记录每一次旅行，探索世界的美好', recordsTitle:'📸 我的旅行', emptyIcon:'✈️', emptyTitle:'还没有旅行记录', emptyDesc:'点击添加开始记录你的旅行', modalTitle:'添加旅行记录', labelTitle:'✏️ 旅行标题', titlePlaceholder:'给这次旅行起个名字', labelLocation:'📍 旅行地点', locationPlaceholder:'搜索旅行地点', stat1:'✈️ 旅行', stat2:'📍 地点', stat3:'📸 照片', featuresTitle:'✨ 旅行功能',
-                features:[ 
-                    {icon:'🗺️',name:'足迹地图',action:'map',highlight:true}, 
-                    {icon:'🛤️',name:'轨迹回放',action:'replay',highlight:true}, 
-                    {icon:'📅',name:'时间线',action:'timeline',highlight:true}, 
-                    {icon:'📊',name:'统计报告',action:'stats'}, 
-                    {icon:'📸',name:'旅行相册',action:'album'}, 
-                    {icon:'📦',name:'数据导出',action:'export'},
-                    {icon:'💰',name:'费用追踪',action:'expense'},
+            travel: { icon:'', badge:'记录旅行的每一刻', title:'用<span class="hero-gradient">食光机</span>记录<br>你的旅行', desc:'记录每一次旅行，探索世界的美好', recordsTitle:'我的旅行', emptyIcon:'', emptyTitle:'还没有旅行记录', emptyDesc:'点击添加开始记录你的旅行', modalTitle:'添加旅行记录', labelTitle:'旅行标题', titlePlaceholder:'给这次旅行起个名字', labelLocation:'旅行地点', locationPlaceholder:'搜索旅行地点', stat1:'旅行', stat2:'地点', stat3:'照片', featuresTitle:'旅行功能',
+                features:[
+                    {icon:'',name:'足迹地图',action:'map',highlight:true},
+                    {icon:'',name:'轨迹回放',action:'replay',highlight:true},
+                    {icon:'',name:'时间线',action:'timeline',highlight:true},
+                    {icon:'',name:'统计报告',action:'stats'},
+                    {icon:'',name:'旅行相册',action:'album'},
+                    {icon:'',name:'数据导出',action:'export'},
+                    {icon:'',name:'费用追踪',action:'expense'},
                 ] },
-            food: { icon:'🍜', badge:'发现美食的每一刻', title:'用<span class="hero-gradient">味蕾</span>记录<br>你的美食', desc:'发现美食，留下味蕾记忆', recordsTitle:'🍽️ 我的美食', emptyIcon:'🍜', emptyTitle:'还没有美食记录', emptyDesc:'点击添加开始记录美食', modalTitle:'添加美食记录', labelTitle:'✏️ 美食名称', titlePlaceholder:'给这道美食起个名字', labelLocation:'📍 餐厅地址', locationPlaceholder:'搜索餐厅地址', stat1:'🍜 美食', stat2:'🍽️ 餐厅', stat3:'📸 照片', featuresTitle:'✨ 美食功能', showRating:true, showPrice:true,
-                features:[ 
-                    {icon:'🗺️',name:'美食地图',action:'map',highlight:true}, 
-                    {icon:'📅',name:'时间线',action:'timeline',highlight:true}, 
-                    {icon:'📸',name:'美食相册',action:'album'}, 
-                    {icon:'⭐',name:'美食评分',action:'rating'}, 
-                    {icon:'📊',name:'统计报告',action:'stats'}, 
-                    {icon:'📦',name:'数据导出',action:'export'},
+            food: { icon:'', badge:'发现美食的每一刻', title:'用<span class="hero-gradient">味蕾</span>记录<br>你的美食', desc:'发现美食，留下味蕾记忆', recordsTitle:'我的美食', emptyIcon:'', emptyTitle:'还没有美食记录', emptyDesc:'点击添加开始记录美食', modalTitle:'添加美食记录', labelTitle:'美食名称', titlePlaceholder:'给这道美食起个名字', labelLocation:'餐厅地址', locationPlaceholder:'搜索餐厅地址', stat1:'美食', stat2:'餐厅', stat3:'照片', featuresTitle:'美食功能', showRating:true, showPrice:true,
+                features:[
+                    {icon:'',name:'美食地图',action:'map',highlight:true},
+                    {icon:'',name:'时间线',action:'timeline',highlight:true},
+                    {icon:'',name:'美食相册',action:'album'},
+                    {icon:'',name:'美食评分',action:'rating'},
+                    {icon:'',name:'统计报告',action:'stats'},
+                    {icon:'',name:'数据导出',action:'export'},
                 ] },
-            love: { icon:'💕', badge:'记录甜蜜的每一刻', title:'用<span class="hero-gradient">爱</span>记录<br>你们的故事', desc:'记录甜蜜时光，珍藏美好回忆', recordsTitle:'💕 我们的回忆', emptyIcon:'💕', emptyTitle:'还没有甜蜜记录', emptyDesc:'点击添加开始记录故事', modalTitle:'添加甜蜜记录', labelTitle:'✏️ 回忆标题', titlePlaceholder:'给这段回忆起个名字', labelLocation:'📍 约会地点', locationPlaceholder:'搜索约会地点', stat1:'💕 回忆', stat2:'📍 地点', stat3:'📸 照片', featuresTitle:'✨ 情侣功能',
-                features:[ 
-                    {icon:'🗺️',name:'爱情地图',action:'map',highlight:true}, 
-                    {icon:'📅',name:'时间线',action:'timeline',highlight:true}, 
-                    {icon:'📸',name:'情侣相册',action:'album'}, 
-                    {icon:'💕',name:'情侣日记',action:'diary'}, 
-                    {icon:'📊',name:'恋爱统计',action:'stats'}, 
+            love: { icon:'', badge:'记录甜蜜的每一刻', title:'用<span class="hero-gradient">爱</span>记录<br>你们的故事', desc:'记录甜蜜时光，珍藏美好回忆', recordsTitle:'我们的回忆', emptyIcon:'', emptyTitle:'还没有甜蜜记录', emptyDesc:'点击添加开始记录故事', modalTitle:'添加甜蜜记录', labelTitle:'回忆标题', titlePlaceholder:'给这段回忆起个名字', labelLocation:'约会地点', locationPlaceholder:'搜索约会地点', stat1:'回忆', stat2:'地点', stat3:'照片', featuresTitle:'情侣功能',
+                features:[
+                    {icon:'',name:'爱情地图',action:'map',highlight:true},
+                    {icon:'',name:'时间线',action:'timeline',highlight:true},
+                    {icon:'',name:'情侣相册',action:'album'},
+                    {icon:'',name:'情侣日记',action:'diary'},
+                    {icon:'',name:'恋爱统计',action:'stats'},
                     {icon:'⏰',name:'在一起',action:'days'},
                 ] },
-            all: { icon:'🌟', badge:'记录生活的每一步', title:'用<span class="hero-gradient">食光机</span>记录<br>你的生活', desc:'旅行与美食，探索世界的美好', recordsTitle:'📸 全部足迹', emptyIcon:'🌟', emptyTitle:'还没有足迹记录', emptyDesc:'点击添加开始记录你的足迹', modalTitle:'添加足迹记录', labelTitle:'✏️ 标题', titlePlaceholder:'起个名字', labelLocation:'📍 地点', locationPlaceholder:'搜索地点', stat1:'🌟 足迹', stat2:'📍 地点', stat3:'📸 照片', featuresTitle:'✨ 足迹功能' }
+            all: { icon:'', badge:'记录生活的每一步', title:'用<span class="hero-gradient">食光机</span>记录<br>你的生活', desc:'旅行与美食，探索世界的美好', recordsTitle:'全部足迹', emptyIcon:'', emptyTitle:'还没有足迹记录', emptyDesc:'点击添加开始记录你的足迹', modalTitle:'添加足迹记录', labelTitle:'标题', titlePlaceholder:'起个名字', labelLocation:'地点', locationPlaceholder:'搜索地点', stat1:'足迹', stat2:'地点', stat3:'照片', featuresTitle:'足迹功能' }
         };
 
         const GUIDE = [
-            { icon:'✈️', title:'选择记录模式', desc:'旅行记录足迹，美食记录味道，情侣记录甜蜜', action:'mode' },
-            { icon:'📷', title:'添加第一条记录', desc:'拍照或选择照片，系统会自动提取位置信息', action:'add' },
-            { icon:'🗺️', title:'在地图上查看足迹', desc:'所有带位置的记录都会标记在地图上', action:'map' }
+            { icon:'', title:'选择记录模式', desc:'旅行记录足迹，美食记录味道，情侣记录甜蜜', action:'mode' },
+            { icon:'', title:'添加第一条记录', desc:'拍照或选择照片，系统会自动提取位置信息', action:'add' },
+            { icon:'', title:'在地图上查看足迹', desc:'所有带位置的记录都会标记在地图上', action:'map' }
         ];
 
         let state = {
@@ -800,7 +813,7 @@
             const loginSection = document.getElementById('auth-section');
             const userSection = document.getElementById('user-section');
             const userName = document.getElementById('user-name');
-            
+
             if (authState.token && authState.user) {
                 if (loginSection) loginSection.style.display = 'none';
                 if (userSection) userSection.style.display = 'block';
@@ -817,7 +830,7 @@
             const submitBtn = document.getElementById('auth-submit-btn');
             const toggleBtn = document.getElementById('auth-toggle-btn');
             const confirmGroup = document.getElementById('auth-confirm-group');
-            
+
             if (authState.isRegister) {
                 title.textContent = '注册';
                 submitBtn.textContent = '注册';
@@ -836,13 +849,13 @@
             const username = document.getElementById('auth-username').value.trim();
             const password = document.getElementById('auth-password').value;
             const errorEl = document.getElementById('auth-error');
-            
+
             if (!username || !password) {
                 errorEl.textContent = '请填写用户名和密码';
                 errorEl.style.display = 'block';
                 return;
             }
-            
+
             if (authState.isRegister) {
                 if (password.length < 8) {
                     errorEl.textContent = '密码长度不能少于 8 个字符';
@@ -856,7 +869,7 @@
                     return;
                 }
             }
-            
+
             try {
                 const endpoint = authState.isRegister ? '/api/auth/register' : '/api/auth/login';
                 const base = getApiBase();
@@ -865,26 +878,26 @@
                     headers: { 'Content-Type': 'application/json' },
                     body: JSON.stringify({ username, password })
                 });
-                
+
                 const data = await response.json();
-                
+
                 if (!response.ok) {
                     errorEl.textContent = data.error || '操作失败';
                     errorEl.style.display = 'block';
                     return;
                 }
-                
+
                 authState.token = data.token;
                 authState.user = data.user;
                 localStorage.setItem('footprint_token', data.token);
                 localStorage.setItem('footprint_user', JSON.stringify(data.user));
-                
+
                 updateAuthUI();
                 closeModal('auth');
-                toast('✅ ' + (authState.isRegister ? '注册成功' : '登录成功'));
+                toast('' + (authState.isRegister ? '注册成功' : '登录成功'));
                 await loadRecords();
                 render();
-                
+
                 // Clear form
                 document.getElementById('auth-username').value = '';
                 document.getElementById('auth-password').value = '';
@@ -949,7 +962,7 @@
                 message: '记录你们相识相恋的浪漫起点，首页将实时计算相伴天数',
                 defaultValue: current,
                 type: 'date',
-                icon: '💕',
+                icon: '',
                 confirmText: '保存纪念日'
             }) : prompt('设置在一起的日期 (YYYY-MM-DD)', current);
 
@@ -959,7 +972,7 @@
                 saveConfig(config);
                 await syncBackendConfig(config);
                 updateTogetherBanner();
-                toast('💕 相恋纪念日已更新');
+                toast('相恋纪念日已更新');
             } else if (date !== null && date !== undefined && date !== '') {
                 toast('请输入正确的日期格式 (YYYY-MM-DD)');
             }
@@ -1000,7 +1013,7 @@
                     if (typeof confetti === 'function') {
                         confetti({ particleCount: 80, spread: 80, origin: { y: 0.6 }, colors: ['#EC4899', '#F472B6', '#8B5CF6', '#F43F5E', '#FFFFFF'] });
                     }
-                    toast(`🎉 恭喜！今天是你们在一起${label}纪念日！`);
+                    toast(`恭喜！今天是你们在一起${label}纪念日！`);
                 }, 1500);
             }
         }
@@ -1015,6 +1028,7 @@
             applyMode();
             applyLang();
             initDragDrop();
+            setMapCollapsed(window.matchMedia('(max-width: 640px)').matches, false);
             await loadRecords();
             upgradeDemoAssets();
             render();
@@ -1035,6 +1049,18 @@
                     });
                 });
             }
+
+            document.addEventListener('keydown', event => {
+                if (event.key !== '/' || event.defaultPrevented || event.ctrlKey || event.metaKey || event.altKey) return;
+                const active = document.activeElement;
+                if (['INPUT', 'TEXTAREA', 'SELECT'].includes(active?.tagName) || active?.isContentEditable) return;
+                const search = document.getElementById('record-search');
+                if (search && search.getClientRects().length) {
+                    event.preventDefault();
+                    search.focus();
+                    search.select?.();
+                }
+            });
 
             // Show guide for new users (once only)
             if (!state.records.length && !localStorage.getItem('footprint_guide_seen')) {
@@ -1148,29 +1174,29 @@
 
             if (isCloud) {
                 if (failedCount > 0) {
-                    badge.innerHTML = `<span>🔴</span><span>同步遇阻 ${failedCount} 项 (点击同步)</span>`;
-                    badge.style.color = '#EF4444';
+                    badge.innerHTML = `<span class="status-dot" aria-hidden="true"></span><span>同步遇阻 ${failedCount} 项 (点击同步)</span>`;
+                    badge.dataset.state = 'error';
                     badge.title = '部分离线改动遇到服务端错误或冲突，点击尝试重试同步';
                 } else if (pendingCount > 0) {
-                    badge.innerHTML = `<span>🟡</span><span>待同步 ${pendingCount} 项 (点击同步)</span>`;
-                    badge.style.color = '#F59E0B';
+                    badge.innerHTML = `<span></span><span>待同步 ${pendingCount} 项 (点击同步)</span>`;
+                    badge.dataset.state = 'local';
                     badge.title = '存在未上报到云端的离线改动，点击立即同步';
                 } else {
-                    badge.innerHTML = '<span>🟢</span><span>云端已连接</span>';
-                    badge.style.color = '#10B981';
+                    badge.innerHTML = '<span class="status-dot" aria-hidden="true"></span><span>云端已连接</span>';
+                    badge.dataset.state = 'cloud';
                     badge.title = '后端服务正常运行，数据已多端同步';
                 }
             } else {
                 if (failedCount > 0) {
-                    badge.innerHTML = `<span>🔴</span><span>本地脱机 (${failedCount} 失败 / ${pendingCount} 待同)</span>`;
-                    badge.style.color = '#EF4444';
+                    badge.innerHTML = `<span class="status-dot" aria-hidden="true"></span><span>本地脱机 (${failedCount} 失败 / ${pendingCount} 待同)</span>`;
+                    badge.dataset.state = 'error';
                 } else if (pendingCount > 0) {
-                    badge.innerHTML = `<span>🍃</span><span>本地脱机 (${pendingCount} 待同步)</span>`;
-                    badge.style.color = '#F59E0B';
+                    badge.innerHTML = `<span class="status-dot" aria-hidden="true"></span><span>本地脱机 (${pendingCount} 待同步)</span>`;
+                    badge.dataset.state = 'local';
                     badge.title = '当前无后端连接，改动已保存在本机离线队列';
                 } else {
-                    badge.innerHTML = '<span>🍃</span><span>本地免装模式</span>';
-                    badge.style.color = '#F59E0B';
+                    badge.innerHTML = '<span class="status-dot" aria-hidden="true"></span><span>本地免装模式</span>';
+                    badge.dataset.state = 'local';
                     badge.title = '无需后端服务，数据与照片保存在本机浏览器';
                 }
             }
@@ -1191,7 +1217,7 @@
             if (!window.FootprintDB) return;
             const items = await FootprintDB.getAllOutbox();
             if (!items || items.length === 0) {
-                toast('🟢 离线队列为空，所有改动均已同步');
+                toast('离线队列为空，所有改动均已同步');
                 return;
             }
 
@@ -1202,8 +1228,8 @@
                         <div style="display:flex;justify-content:space-between;align-items:center;padding-bottom:8px;border-bottom:1px solid var(--border);">
                             <span style="font-size:13px;color:var(--text-sec)">队列共 ${list.length} 项 (失败 ${failedCount} 项)</span>
                             <div style="display:flex;gap:8px;">
-                                <button class="btn btn-primary btn-sm" onclick="window.outboxRetryAll()">🔁 全部重试</button>
-                                <button class="btn btn-ghost btn-sm" onclick="window.outboxFlushNow()">⚡ 立即推送</button>
+                                <button class="btn btn-primary btn-sm" onclick="window.outboxRetryAll()">全部重试</button>
+                                <button class="btn btn-ghost btn-sm" onclick="window.outboxFlushNow()">立即推送</button>
                             </div>
                         </div>
                         <div style="max-height:360px;overflow-y:auto;display:flex;flex-direction:column;gap:10px;">
@@ -1213,7 +1239,7 @@
                                 const errMsg = item.lastError ? escapeHtml(item.lastError) : '发生冲突或请求失败';
                                 return `
                                     <div style="background:var(--bg-elevated);border:1px solid ${isFailed ? 'rgba(239,68,68,0.4)' : 'var(--border)'};border-radius:10px;padding:10px 14px;display:flex;align-items:center;gap:10px;">
-                                        <div style="font-size:20px;">${isFailed ? '🔴' : '🟡'}</div>
+                                        <div style="font-size:20px;">${isFailed ? '' : ''}</div>
                                         <div style="flex:1;min-width:0;">
                                             <div style="font-weight:600;font-size:14px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">
                                                 ${escapeHtml(title)}
@@ -1244,7 +1270,7 @@
                     await SyncEngine.flushOutbox(apiFetch);
                 }
                 const updated = await FootprintDB.getAllOutbox();
-                showFeatureModal('📤 离线同步队列管理', renderContent(updated));
+                showFeatureModal('离线同步队列管理', renderContent(updated));
                 await updateConnectionBadge(state.apiAvailable);
             };
 
@@ -1257,7 +1283,7 @@
                 if (updated.length === 0) {
                     closeModal('feature');
                 } else {
-                    showFeatureModal('📤 离线同步队列管理', renderContent(updated));
+                    showFeatureModal('离线同步队列管理', renderContent(updated));
                 }
                 await updateConnectionBadge(state.apiAvailable);
             };
@@ -1269,7 +1295,7 @@
                     await SyncEngine.flushOutbox(apiFetch);
                 }
                 const updated = await FootprintDB.getAllOutbox();
-                showFeatureModal('📤 离线同步队列管理', renderContent(updated));
+                showFeatureModal('离线同步队列管理', renderContent(updated));
                 await updateConnectionBadge(state.apiAvailable);
             };
 
@@ -1278,16 +1304,16 @@
                     toast('当前离线，无法连接云端');
                     return;
                 }
-                toast('🔄 正在同步...');
+                toast('正在同步...');
                 await SyncEngine.flushOutbox(apiFetch);
                 const updated = await FootprintDB.getAllOutbox();
-                showFeatureModal('📤 离线同步队列管理', renderContent(updated));
+                showFeatureModal('离线同步队列管理', renderContent(updated));
                 await updateConnectionBadge(state.apiAvailable);
                 await loadRecords();
                 render();
             };
 
-            showFeatureModal('📤 离线同步队列管理', renderContent(items));
+            showFeatureModal('离线同步队列管理', renderContent(items));
         }
 
         async function triggerManualSync() {
@@ -1296,16 +1322,16 @@
                 return;
             }
             if (window.SyncEngine) {
-                toast('🔄 正在同步离线队列至云端...');
+                toast('正在同步离线队列至云端...');
                 const res = await SyncEngine.flushOutbox(apiFetch);
                 if (res.syncedCount > 0) {
-                    toast(`✅ 已成功同步 ${res.syncedCount} 项到云端`);
+                    toast(`已成功同步 ${res.syncedCount} 项到云端`);
                     await loadRecords();
                     render();
                 } else if (res.remaining === 0) {
-                    toast('🟢 本地已与云端完全同步');
+                    toast('本地已与云端完全同步');
                 } else {
-                    toast(`⚠️ 仍有 ${res.remaining} 项未同步或重试中`);
+                    toast(`仍有 ${res.remaining} 项未同步或重试中`);
                 }
                 await updateConnectionBadge(true);
             }
@@ -1530,7 +1556,7 @@
                                     const shortName = parts[1] ? parts[1].trim() : res.address;
                                     titleInput.value = `[${shortName}] ${selectedRecordType === 'food' ? '寻味探店' : '旅行漫步'}`;
                                 }
-                                toast('⚡ 已自动推断拍摄地点与标题！');
+                                toast('已自动推断拍摄地点与标题！');
                             }
                         })
                         .catch(() => {});
@@ -1585,24 +1611,25 @@
 
             const isEn = currentLang === 'en';
             if (type === 'food') {
-                document.getElementById('label-title').textContent = isEn ? '✏️ Dish / Restaurant Name' : '✏️ 美食名称';
+                document.getElementById('label-title').textContent = isEn ? 'Dish / Restaurant Name' : '美食名称';
                 document.getElementById('input-title').placeholder = isEn ? 'Name this food or restaurant' : '给这道美食或餐厅起个名字';
-                document.getElementById('label-location').textContent = isEn ? '📍 Restaurant Address' : '📍 餐厅地址';
+                document.getElementById('label-location').textContent = isEn ? 'Restaurant Address' : '餐厅地址';
                 document.getElementById('input-location').placeholder = isEn ? 'Search restaurant address' : '搜索餐厅地址';
             } else if (type === 'love') {
-                document.getElementById('label-title').textContent = isEn ? '✏️ Memory Title' : '✏️ 回忆标题';
+                document.getElementById('label-title').textContent = isEn ? 'Memory Title' : '回忆标题';
                 document.getElementById('input-title').placeholder = isEn ? 'Name this sweet memory' : '给这段甜蜜回忆起个名字';
-                document.getElementById('label-location').textContent = isEn ? '📍 Date Location' : '📍 约会地点';
+                document.getElementById('label-location').textContent = isEn ? 'Date Location' : '约会地点';
                 document.getElementById('input-location').placeholder = isEn ? 'Search date location' : '搜索约会地点';
             } else {
-                document.getElementById('label-title').textContent = isEn ? '✏️ Trip Title' : '✏️ 旅行标题';
+                document.getElementById('label-title').textContent = isEn ? 'Trip Title' : '旅行标题';
                 document.getElementById('input-title').placeholder = isEn ? 'Name this trip' : '给这次旅行起个名字';
-                document.getElementById('label-location').textContent = isEn ? '📍 Trip Location' : '📍 旅行地点';
+                document.getElementById('label-location').textContent = isEn ? 'Trip Location' : '旅行地点';
                 document.getElementById('input-location').placeholder = isEn ? 'Search location' : '搜索旅行地点';
             }
         }
 
         function setFootprintFilter(filter, animate = false) {
+            state.visibleCount = 12;
             const changed = state.filter !== filter;
             state.filter = filter;
             document.documentElement.setAttribute('data-mode', filter === 'all' ? 'food' : filter);
@@ -1620,19 +1647,52 @@
             initMainMap();
         }
 
+        function setRecordSearch(value) {
+            state.searchQuery = value || '';
+            state.visibleCount = 12;
+            const clearButton = document.getElementById('btn-clear-search');
+            if (clearButton) clearButton.hidden = !state.searchQuery;
+            render();
+            initMainMap();
+        }
+
+        function clearRecordSearch(focusInput = false) {
+            const input = document.getElementById('record-search');
+            if (input) input.value = '';
+            setRecordSearch('');
+            if (focusInput && input) input.focus();
+        }
+
+        function resetRecordResults() {
+            if (state.searchQuery) { clearRecordSearch(true); return; }
+            setFootprintFilter('all', true);
+            document.querySelector('#mode-switcher [data-filter="all"]')?.focus({ preventScroll: true });
+        }
+
+        function loadMoreRecords() {
+            state.visibleCount = (state.visibleCount || 12) + 12;
+            render();
+        }
+
         // 地图高分筛选：只显示评分 ≥4 的足迹（金色标记）
         window._mapHighScoreOnly = false;
         function toggleMapHighScore() {
             window._mapHighScoreOnly = !window._mapHighScoreOnly;
-            const btn = document.getElementById('btn-map-highscore');
-            const text = document.getElementById('map-highscore-text');
-            const isEn = currentLang === 'en';
-            if (btn) { btn.classList.toggle('active', window._mapHighScoreOnly); btn.style.background = ''; btn.style.color = ''; }
-            if (text) text.textContent = window._mapHighScoreOnly ? (isEn ? 'High-Rated Only ✓' : '只看高分 ✓') : (isEn ? 'High-Rated Only' : '只看高分');
             initMainMap();
         }
 
+        function handleMapEmptyAction() {
+            if (window._mapHighScoreOnly && getLocatedRecords().length) {
+                toggleMapHighScore();
+                document.getElementById('btn-map-highscore').focus();
+            } else {
+                openModal('add');
+            }
+        }
+
         // 距离排序：按当前位置由近到远排列足迹卡片（GCJ-02，与底图一致）
+        state.searchQuery = '';
+        state.visibleCount = 12;
         window._sortByDistance = false;
         window._myLocation = null;
         function _haversineMeters(lat1, lng1, lat2, lng2) {
@@ -1655,19 +1715,19 @@
             if (!window._sortByDistance) {
                 // 开启：先定位（WGS-84 → GCJ-02），成功后重渲染
                 if (!navigator.geolocation) { toast(isEn ? 'Geolocation unsupported' : '当前浏览器不支持定位'); return; }
-                toast(isEn ? 'Locating...' : '⏳ 正在定位...');
+                toast(isEn ? 'Locating...' : '正在定位...');
                 navigator.geolocation.getCurrentPosition((pos) => {
                     const c = (typeof CoordTransform !== 'undefined')
                         ? CoordTransform.wgs84ToGcj84(pos.coords.latitude, pos.coords.longitude)
                         : { lat: pos.coords.latitude, lng: pos.coords.longitude };
                     window._myLocation = c;
                     window._sortByDistance = true;
-                    if (btn) { btn.style.background = 'linear-gradient(135deg,#0D9488,#06B6D4)'; btn.style.color = '#fff'; }
+                    btn?.setAttribute('aria-pressed', 'true');
                     render();
-                }, () => { toast(isEn ? 'Location failed' : '❌ 定位失败，请检查定位权限'); });
+                }, () => { toast(isEn ? 'Location failed' : '定位失败，请检查定位权限'); });
             } else {
                 window._sortByDistance = false;
-                if (btn) { btn.style.background = ''; btn.style.color = ''; }
+                btn?.setAttribute('aria-pressed', 'false');
                 render();
             }
         }
@@ -1685,7 +1745,7 @@
                 document.body.classList.add('couple-mode-active');
                 if (btn) {
                     btn.classList.add('active');
-                    btn.innerHTML = '<span class="couple-toggle-icon">💕</span><span class="couple-toggle-text">情侣模式 · 开启</span>';
+                    btn.innerHTML = '<span class="couple-toggle-icon"></span><span class="couple-toggle-text">情侣模式 · 开启</span>';
                 }
                 if (pill) pill.style.display = 'inline-flex';
                 if (tools) tools.style.display = 'block';
@@ -1697,7 +1757,7 @@
                 document.body.classList.remove('couple-mode-active');
                 if (btn) {
                     btn.classList.remove('active');
-                    btn.innerHTML = '<span class="couple-toggle-icon">💑</span><span class="couple-toggle-text">情侣模式</span>';
+                    btn.innerHTML = '<span class="couple-toggle-icon"></span><span class="couple-toggle-text">情侣模式</span>';
                 }
                 if (pill) pill.style.display = 'none';
                 if (banner) banner.style.display = 'none';
@@ -1720,20 +1780,26 @@
             updateCoupleUI();
             render();
             initMainMap();
-            toast(state.coupleMode ? '💕 情侣模式已开启' : '🍃 已恢复纯净足迹模式');
+            toast(state.coupleMode ? '情侣模式已开启' : '已恢复纯净足迹模式');
         }
 
-        function getFilteredRecords() {
+        function getFilteredRecords(filter = state.filter) {
+            const query = (state.searchQuery || '').trim().toLowerCase();
             return state.records.filter(r => {
                 const isCoupleRecord = !!(r.is_couple || r.mode === 'love');
                 // If couple mode is disabled, hide couple-specific records
                 if (!state.coupleMode && isCoupleRecord) {
                     return false;
                 }
-                if (state.filter === 'travel') return r.mode === 'travel';
-                if (state.filter === 'food') return r.mode === 'food';
-                if (state.filter === 'love') return isCoupleRecord;
-                return true; // 'all'
+                if (filter === 'travel' && r.mode !== 'travel') return false;
+                if (filter === 'food' && r.mode !== 'food') return false;
+                if (filter === 'love' && !isCoupleRecord) return false;
+                if (query) {
+                    const haystack = [r.title, r.description, r.location, (r.tags || []).join(' ')]
+                        .join(' ').toLowerCase();
+                    if (!haystack.includes(query)) return false;
+                }
+                return true;
             });
         }
 
@@ -1774,7 +1840,7 @@
                 host.innerHTML = `<div class="hero-empty"><div class="hero-empty-ring" aria-hidden="true"></div><strong>${currentLang === 'en' ? 'Your first moment awaits' : '第一段食光，等你落笔'}</strong><span>${currentLang === 'en' ? 'A photo, a flavor and a place are enough to begin.' : '一张照片、一种味道、一个地方，就足以开始。'}</span></div>`;
                 return;
             }
-            const image = latest.images && latest.images[0] ? `<img src="${escapeHtml(resolveAssetUrl(latest.images[0]))}" alt="${escapeHtml(latest.title)}">` : '';
+            const image = latest.images && latest.images[0] ? `<img loading="eager" decoding="async" onload="this.classList.add('is-loaded')" src="${escapeHtml(resolveAssetUrl(latest.images[0]))}" alt="${escapeHtml(latest.title)}">` : '';
             host.innerHTML = `<button type="button" class="hero-spotlight-card" aria-label="${escapeHtml(latest.title)}"><div class="hero-spotlight-media">${image}</div><div class="hero-spotlight-caption"><span class="label">${currentLang === 'en' ? 'LATEST MEMORY' : '最近食光'}</span><strong>${escapeHtml(latest.title)}</strong><time>${escapeHtml(latest.date || '')}</time></div></button>`;
             const card = host.querySelector('button');
             if (card) card.addEventListener('click', () => viewRecord(latest.id));
@@ -1784,7 +1850,7 @@
             const filtered = getFilteredRecords();
             renderHeroSpotlight(state.records);
             const locationSet = new Set(filtered.filter(r => r.location).map(r => r.location));
-            
+
             document.getElementById('stat-records').textContent = filtered.length;
             document.getElementById('stat-places').textContent = locationSet.size;
             document.getElementById('stat-photos').textContent = filtered.reduce((s,r) => s + (r.images?.length||0), 0);
@@ -1806,7 +1872,30 @@
 
             const grid = document.getElementById('photo-grid');
             const empty = document.getElementById('empty');
+            const query = (state.searchQuery || '').trim();
+            if (query) {
+                document.getElementById('records-title').textContent = isEn ? `Results · ${filtered.length}` : `搜索结果 · ${filtered.length}`;
+            }
             if (filtered.length === 0) {
+                const isSearch = Boolean(query);
+                const hasRecordsInOtherModes = !isSearch && state.filter !== 'all' && getFilteredRecords('all').length > 0;
+                document.getElementById('btn-load-demo').hidden = state.records.length > 0 || isSearch;
+                document.getElementById('empty-title').textContent = isSearch
+                    ? (isEn ? 'No matching records' : '没有找到相关足迹')
+                    : hasRecordsInOtherModes
+                        ? (isEn ? 'No records in this category' : '这个分类还没有足迹')
+                        : (isEn ? 'Your album is empty' : '你的相册还是空的');
+                document.getElementById('empty-desc').textContent = isSearch
+                    ? (isEn ? `Nothing matches “${query}”. Try a place, title or tag.` : `没有找到与「${query}」匹配的记录，试试地点、标题或标签。`)
+                    : hasRecordsInOtherModes
+                        ? (isEn ? 'Browse all footprints to find your other records.' : '切回全部足迹，看看其他分类的记录。')
+                        : (isEn ? 'Start with a place, a photo, or a few words.' : '从一个地点、一张照片，或几句话开始。');
+                document.getElementById('demo-actions').hidden = hasRecordsInOtherModes || isSearch;
+                const resetButton = document.getElementById('btn-reset-record-filter');
+                resetButton.hidden = !(hasRecordsInOtherModes || isSearch);
+                resetButton.textContent = isSearch
+                    ? (isEn ? 'Clear search' : '清除搜索')
+                    : (isEn ? 'View all footprints' : '查看全部足迹');
                 grid.style.display = 'none';
                 grid.innerHTML = '';
                 empty.style.display = 'block';
@@ -1822,32 +1911,45 @@
                         return da - db;
                     });
                 }
-                const recentRecords = displayRecords.slice(0, 12);
+                const limit = state.visibleCount || 12;
+                const recentRecords = displayRecords.slice(0, limit);
                 grid.innerHTML = recentRecords.map(r => {
                     const isLove = !!(r.is_couple || r.mode === 'love');
                     const tagClass = r.mode === 'food' ? 'tag-food' : (r.mode === 'love' ? 'tag-love' : 'tag-travel');
                     const modeLabel = r.mode === 'food' ? (isEn ? 'Food' : '美食') : (r.mode === 'love' ? (isEn ? 'Memory' : '回忆') : (isEn ? 'Travel' : '旅行'));
                     const coupleBadge = isEn ? 'Together' : '双人食光';
                     const priceLabel = isEn ? `Avg ¥${r.price}` : `人均 ¥${r.price}`;
+                    const hasPhotos = Boolean(r.images?.length);
+                    const distance = window._sortByDistance && _recordDistanceText(r);
+                    const badges = `<div class="photo-card-badges">
+                        <span class="photo-card-tag ${tagClass}">${modeLabel}</span>
+                        ${isLove && r.mode !== 'love' ? `<span class="photo-card-tag tag-love">${coupleBadge}</span>` : ''}
+                    </div>`;
                     return `
-                        <article class="photo-card" role="button" tabindex="0" data-record-id="${escapeHtml(r.id)}">
-                            <div class="photo-card-badges">
-                                <span class="photo-card-tag ${tagClass}">${modeLabel}</span>
-                                ${isLove && r.mode !== 'love' ? `<span class="photo-card-tag tag-love">${coupleBadge}</span>` : ''}
-                            </div>
-                            ${renderMosaic(r.images, r.title)}
+                        <article class="photo-card${hasPhotos ? '' : ' photo-card-text'}" role="button" tabindex="0" data-record-id="${escapeHtml(r.id)}">
+                            ${hasPhotos ? `${badges}${renderMosaic(r.images, r.title)}` : ''}
                             <div class="photo-card-body">
+                                ${hasPhotos ? '' : badges}
                                 <div class="photo-card-title">${escapeHtml(r.title)}</div>
-                                <div class="photo-card-meta">
+                                ${!hasPhotos && r.description ? `<p class="photo-card-excerpt">${escapeHtml(r.description)}</p>` : ''}
+                                ${r.location || r.date || distance ? `<div class="photo-card-meta">
                                     ${r.location ? `<span><i data-icon="map-pin"></i>${escapeHtml(r.location)}</span>` : ''}
-                                    ${(window._sortByDistance && _recordDistanceText(r)) ? `<span style="color:var(--teal);font-weight:700"><i data-icon="compass"></i>${_recordDistanceText(r)}</span>` : ''}
-                                    <span><i data-icon="calendar"></i>${escapeHtml(r.date||'')}</span>
-                                    ${r.rating ? `<span style="color:var(--gold)">★ ${escapeHtml(r.rating)}</span>` : ''}
-                                    ${r.price ? `<span style="color:var(--primary);font-weight:700;margin-left:auto">${priceLabel}</span>` : ''}
-                                </div>
+                                    ${r.date ? `<span><i data-icon="calendar"></i><time>${escapeHtml(r.date)}</time></span>` : ''}
+                                    ${distance ? `<span class="photo-card-distance"><i data-icon="compass"></i>${escapeHtml(distance)}</span>` : ''}
+                                </div>` : ''}
+                                ${r.rating || r.price ? `<div class="photo-card-food">
+                                    ${r.rating ? `<span class="photo-card-rating">★ ${escapeHtml(r.rating)}</span>` : ''}
+                                    ${r.price ? `<span>${escapeHtml(priceLabel)}</span>` : ''}
+                                </div>` : ''}
                             </div>
                         </article>`;
                 }).join('');
+            }
+            const remaining = Math.max(0, filtered.length - Math.min(filtered.length, state.visibleCount || 12));
+            const loadMore = document.getElementById('btn-load-more');
+            if (loadMore) {
+                loadMore.hidden = remaining === 0;
+                loadMore.textContent = isEn ? `Show ${remaining} more` : `显示更多（还有 ${remaining} 条）`;
             }
             if (window.AppIcons) AppIcons.renderAll();
         }
@@ -1874,7 +1976,7 @@
                     <div class="photo-mosaic-wrap photo-mosaic-1">
                         <div class="photo-mosaic-cell photo-mosaic-placeholder" style="width:100%;height:100%">
                             <div class="photo-mosaic-placeholder-content">
-                                <span class="photo-mosaic-placeholder-icon">📸</span>
+                                <span class="photo-mosaic-placeholder-icon"></span>
                                 <span style="font-size:12px;opacity:0.8">暂无照片</span>
                             </div>
                         </div>
@@ -1885,8 +1987,8 @@
                 // 1 图单幅大卡
                 return `
                     <div class="photo-mosaic-wrap photo-mosaic-1">
-                        <img src="${resolveAssetUrl(list[0])}" alt="${safeTitle}" onerror="this.src='data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 400 300%22><rect fill=%22%231a1a24%22 width=%22400%22 height=%22300%22/><text x=%22200%22 y=%22150%22 fill=%22%23666%22 text-anchor=%22middle%22 font-size=%2216%22>No Image</text></svg>'">
-                        <div class="photo-count-pill">📷 1图</div>
+                        <img loading="lazy" decoding="async" onload="this.classList.add('is-loaded')" src="${resolveAssetUrl(list[0])}" alt="${safeTitle}" onerror="this.src='data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 400 300%22><rect fill=%22%231a1a24%22 width=%22400%22 height=%22300%22/><text x=%22200%22 y=%22150%22 fill=%22%23666%22 text-anchor=%22middle%22 font-size=%2216%22>No Image</text></svg>'">
+                        <div class="photo-count-pill">1图</div>
                     </div>`;
             }
 
@@ -1897,7 +1999,7 @@
                     if (i < list.length) {
                         cells.push(`
                             <div class="photo-mosaic-cell">
-                                <img src="${resolveAssetUrl(list[i])}" alt="${safeTitle} - ${i+1}">
+                                <img loading="lazy" decoding="async" onload="this.classList.add('is-loaded')" src="${resolveAssetUrl(list[i])}" alt="${safeTitle} - ${i+1}">
                             </div>`);
                     } else {
                         // 未铺满时的模糊卡片占位：从已有照片中取景，配合磨砂毛玻璃与高光点缀，告别黑块
@@ -1907,7 +2009,7 @@
                                 <div class="photo-mosaic-placeholder-blur" style="background-image:url('${blurSrc}')"></div>
                                 <div class="photo-mosaic-placeholder-overlay"></div>
                                 <div class="photo-mosaic-placeholder-content">
-                                    <span class="photo-mosaic-placeholder-icon">✨</span>
+                                    <span class="photo-mosaic-placeholder-icon"></span>
                                 </div>
                             </div>`);
                     }
@@ -1915,7 +2017,7 @@
                 return `
                     <div class="photo-mosaic-wrap photo-mosaic-4">
                         ${cells.join('')}
-                        <div class="photo-count-pill">📷 ${list.length}图</div>
+                        <div class="photo-count-pill">${list.length}图</div>
                     </div>`;
             }
 
@@ -1926,7 +2028,7 @@
                 if (i < list.length && i < 9) {
                     cells9.push(`
                         <div class="photo-mosaic-cell">
-                            <img src="${resolveAssetUrl(list[i])}" alt="${safeTitle} - ${i+1}">
+                            <img loading="lazy" decoding="async" onload="this.classList.add('is-loaded')" src="${resolveAssetUrl(list[i])}" alt="${safeTitle} - ${i+1}">
                             ${(i === 8 && overflow > 0) ? `<div class="photo-mosaic-more-badge">+${overflow}</div>` : ''}
                         </div>`);
                 } else {
@@ -1937,7 +2039,7 @@
                             <div class="photo-mosaic-placeholder-blur" style="background-image:url('${blurSrc}')"></div>
                             <div class="photo-mosaic-placeholder-overlay"></div>
                             <div class="photo-mosaic-placeholder-content">
-                                <span class="photo-mosaic-placeholder-icon">✨</span>
+                                <span class="photo-mosaic-placeholder-icon"></span>
                             </div>
                         </div>`);
                 }
@@ -1945,13 +2047,13 @@
             return `
                 <div class="photo-mosaic-wrap photo-mosaic-9">
                     ${cells9.join('')}
-                    <div class="photo-count-pill">📷 ${list.length}图</div>
+                    <div class="photo-count-pill">${list.length}图</div>
                 </div>`;
         }
 
         // ========== Demo Data ==========
         function upgradeDemoAssets() {
-            if (localStorage.getItem('footprint_demo') !== '1' || localStorage.getItem('footprint_demo_version') === '3') return;
+            if (localStorage.getItem('footprint_demo') !== '1' || localStorage.getItem('footprint_demo_version') === '4') return;
             const assetMap = {
                 '西安 · 古城探秘': ['assets/demo/xian-city-wall.webp'],
                 '杭州 · 西湖漫步': ['assets/demo/hangzhou-west-lake.webp'],
@@ -1966,7 +2068,12 @@
                 return { ...record, images: [...assetMap[record.title]], metadata: { ...(record.metadata || {}), images: [] } };
             });
             if (changed) persistLocalRecords();
-            localStorage.setItem('footprint_demo_version', '3');
+            try {
+                const foods = JSON.parse(localStorage.getItem('footprint_custom_foods') || '[]');
+                const cleaned = foods.map(item => typeof item === 'string' ? item : { ...item, name: item.name.replace(/^[^一-龥A-Za-z0-9]+\s*/, '') });
+                if (JSON.stringify(cleaned) !== JSON.stringify(foods)) localStorage.setItem('footprint_custom_foods', JSON.stringify(cleaned));
+            } catch {}
+            localStorage.setItem('footprint_demo_version', '4');
         }
 
         function loadDemoData(silent = false) {
@@ -2084,10 +2191,10 @@
 
             // 5. 美食大转盘自定义候选池示例数据
             localStorage.setItem('footprint_custom_foods', JSON.stringify([
-                { name: '🍲 宽窄巷子老火锅', desc: '红油滚烫，巴适得板' },
-                { name: '🍜 西安老字号羊肉泡馍', desc: '浓郁羊汤与手掰馍碎' },
-                { name: '🥟 杭州鲜肉小笼包', desc: '皮薄汁多，笋鲜汤美' },
-                { name: '🍨 鼓浪屿手工海盐冰淇淋', desc: '芒果清甜与微凉海风' }
+                { name: '宽窄巷子老火锅', desc: '红油滚烫，巴适得板' },
+                { name: '西安老字号羊肉泡馍', desc: '浓郁羊汤与手掰馍碎' },
+                { name: '杭州鲜肉小笼包', desc: '皮薄汁多，笋鲜汤美' },
+                { name: '鼓浪屿手工海盐冰淇淋', desc: '芒果清甜与微凉海风' }
             ]));
 
             // 6. 情侣专属功能数据预置（情侣模式开启时即开即享）
@@ -2119,12 +2226,12 @@
 
             persistLocalRecords();
             localStorage.setItem('footprint_demo', '1');
-            localStorage.setItem('footprint_demo_version', '3');
+            localStorage.setItem('footprint_demo_version', '4');
             localStorage.setItem('footprint_guide_seen', '1');
             render();
             initMainMap();
             updateDemoButtons();
-            if (!silent) toast('✨ 已载入全功能示例数据');
+            if (!silent) toast('已载入示例数据');
         }
 
         function clearDemoData() {
@@ -2188,7 +2295,7 @@
                 }
                 if (imageFiles.length) {
                     processFiles(imageFiles);
-                    toast('📋 已自动粘贴并导入剪贴板照片');
+                    toast('已自动粘贴并导入剪贴板照片');
                 }
             });
         }
@@ -2221,15 +2328,15 @@
                     syncLocationFromImageMeta(result);
                 } catch (error) {
                     if (error.status === 401) {
-                        toast('⚠️ 登录已失效，请重新登录');
+                        toast('登录已失效，请重新登录');
                         break;
                     }
                     if (error.status) {
                         // 包含 HTTP 状态码 (4xx, 5xx) 均代表服务端已收到请求并响应，不可误判为离线脱机
                         if (error.status >= 500) {
-                            toast(`❌ 服务端错误 (${error.status}): ${error.message || '系统繁忙，请稍后重试'}`);
+                            toast(`服务端错误 (${error.status}): ${error.message || '系统繁忙，请稍后重试'}`);
                         } else {
-                            toast(`❌ ${file.name} 上传失败: ${error.message || '格式或大小受限'}`);
+                            toast(`${file.name} 上传失败: ${error.message || '格式或大小受限'}`);
                         }
                         continue;
                     }
@@ -2447,7 +2554,7 @@
             state.imageMeta.push({ url, source: 'url' });
             renderPreview();
             input.value = '';
-            toast('✅ 图片已添加');
+            toast('图片已添加');
         }
 
         function addBatchUrls() {
@@ -2460,7 +2567,7 @@
             urls.forEach(url => state.imageMeta.push({ url, source: 'url' }));
             renderPreview();
             input.value = '';
-            toast(`✅ 已添加 ${urls.length} 张图片`);
+            toast(`已添加 ${urls.length} 张图片`);
         }
 
         // ========== Search ==========
@@ -2509,6 +2616,15 @@
             const title = document.getElementById('input-title').value.trim();
             if (!title) { toast('请输入标题'); return; }
             if (!state.images.length) { toast('请上传照片'); return; }
+            if (state.savingRecord) return;
+            state.savingRecord = true;
+            const saveButton = document.getElementById('btn-save-record');
+            const saveLabel = saveButton?.textContent || '';
+            if (saveButton) {
+                saveButton.disabled = true;
+                saveButton.setAttribute('aria-busy', 'true');
+                saveButton.textContent = currentLang === 'en' ? 'Saving…' : '保存中…';
+            }
             const imageGps = firstLocatedImageMeta();
             const isCoupleChecked = !!(state.coupleMode && document.getElementById('input-is-couple')?.checked);
             const existingRecord = state.editingId ? state.records.find(r => r.id === state.editingId) : null;
@@ -2539,13 +2655,13 @@
                 else state.records.unshift(saved);
             } catch (error) {
                 if (error.status === 401) {
-                    toast('⚠️ 登录已失效，请重新登录');
+                    toast('登录已失效，请重新登录');
                     return;
                 }
                 // 仅当底层网络中断（无网络、连接被拒绝）时才允许进入本地离线与 Outbox
                 // 若服务端返回具体状态码（4xx 拒绝或 5xx 异常），向用户报错提示，绝不静默假装成功
                 if (error.status || (!error.isNetworkError && navigator.onLine)) {
-                    toast(`❌ 保存失败: ${error.message || '服务端异常 (' + error.status + ')'}`);
+                    toast(`保存失败: ${error.message || '服务端异常 (' + error.status + ')'}`);
                     return;
                 }
                 state.apiAvailable = false;
@@ -2564,13 +2680,20 @@
                 persistLocalRecords();
                 await updateConnectionBadge(false);
                 render(); closeModal('add');
-                toast('🍃 后端离线，已保存在本机离线同步队列');
+                toast('后端离线，已保存在本机离线同步队列');
                 initMainMap();
                 window._lat = null; window._lng = null;
                 return;
+            } finally {
+                state.savingRecord = false;
+                if (saveButton) {
+                    saveButton.disabled = false;
+                    saveButton.removeAttribute('aria-busy');
+                    saveButton.textContent = saveLabel;
+                }
             }
             persistLocalRecords();
-            render(); closeModal('add'); toast('✅ 保存成功');
+            render(); closeModal('add'); toast('保存成功');
             initMainMap();
             window._lat = null; window._lng = null;
         }
@@ -2584,20 +2707,19 @@
             const photoHtml = images.length > 1 ? `
                 <div class="modal-photo-stream" style="display:flex;flex-direction:column;gap:12px;max-height:56vh;overflow-y:auto;margin-bottom:18px;padding-right:4px;">
                     <div style="font-size:12px;color:var(--text-muted);display:flex;justify-content:space-between;align-items:center;padding:0 2px;">
-                        <span>📸 共 ${images.length} 张照片（可上下滑动浏览全貌）</span>
-                        <span style="font-size:11px;color:var(--primary)">↕ 顺畅滑动</span>
+                        <span>共 ${images.length} 张照片（可上下滑动浏览全貌）</span>
                     </div>
                     ${images.map((img, idx) => `
-                        <div style="position:relative;border-radius:12px;overflow:hidden;background:#0B0E14;border:1px solid var(--border);">
+                        <div style="position:relative;border-radius:12px;overflow:hidden;background:var(--bg-subtle);border:1px solid var(--border);">
                             <img src="${resolveAssetUrl(img)}" alt="${escapeHtml(r.title)} - ${idx+1}" style="width:100%;max-height:460px;object-fit:contain;display:block;">
-                            <div style="position:absolute;bottom:8px;right:10px;background:rgba(0,0,0,0.7);backdrop-filter:blur(6px);color:#fff;font-size:11px;font-weight:700;padding:2px 8px;border-radius:999px;font-family:ui-monospace,monospace;">
+                            <div style="position:absolute;bottom:8px;right:10px;background:rgba(0,0,0,0.7);backdrop-filter:blur(6px);color:#fff;font-size:11px;font-weight:700;padding:2px 8px;border-radius:8px;font-family:var(--font-numeric);">
                                 ${idx + 1} / ${images.length}
                             </div>
                         </div>
                     `).join('')}
                 </div>
             ` : (images.length === 1 ? `
-                <div style="margin-bottom:16px;border-radius:12px;overflow:hidden;border:1px solid var(--border);background:#0B0E14;">
+                <div style="margin-bottom:16px;border-radius:12px;overflow:hidden;border:1px solid var(--border);background:var(--bg-subtle);">
                     <img src="${resolveAssetUrl(images[0])}" style="width:100%;max-height:380px;object-fit:contain;display:block;">
                 </div>
             ` : '');
@@ -2606,12 +2728,12 @@
                 ${photoHtml}
                 ${r.description ? `<p style="margin-bottom:14px;color:var(--text-sec);line-height:1.7;font-size:14px;white-space:pre-wrap;">${escapeHtml(r.description)}</p>` : ''}
                 <div style="display:flex;gap:12px;flex-wrap:wrap;font-size:13px;color:var(--text-muted);margin-bottom:18px;padding:12px;background:var(--bg-elevated);border-radius:var(--radius-sm);">
-                    <span>${r.mode === 'food' ? '🍜 美食寻味' : (r.mode === 'love' ? '💕 专属回忆' : '✈️ 旅行探索')}</span>
-                    ${isLove && r.mode !== 'love' ? '<span style="color:#EC4899;font-weight:600">💕 专属回忆</span>' : ''}
-                    ${r.location ? `<span>📍 ${escapeHtml(r.location)}</span>` : ''}
-                    ${r.date ? `<span>📅 ${escapeHtml(r.date)}</span>` : ''}
-                    ${r.rating ? `<span>⭐ ${escapeHtml(r.rating)}分</span>` : ''}
-                    ${r.price ? `<span style="color:#F59E0B;font-weight:700">💰 人均¥${escapeHtml(r.price)}</span>` : ''}
+                    <span>${r.mode === 'food' ? '美食寻味' : (r.mode === 'love' ? '专属回忆' : '旅行探索')}</span>
+                    ${isLove && r.mode !== 'love' ? '<span style="color:var(--rose);font-weight:600">专属回忆</span>' : ''}
+                    ${r.location ? `<span>${escapeHtml(r.location)}</span>` : ''}
+                    ${r.date ? `<span>${escapeHtml(r.date)}</span>` : ''}
+                    ${r.rating ? `<span>★ ${escapeHtml(r.rating)} 分</span>` : ''}
+                    ${r.price ? `<span style="color:var(--primary-strong);font-weight:700">人均¥${escapeHtml(r.price)}</span>` : ''}
                 </div>
                 <div style="display:flex;gap:10px;justify-content:flex-end">
                     <button class="btn btn-ghost btn-sm" onclick="closeModal('feature');openEditModal('${r.id}')">编辑</button>
@@ -2637,7 +2759,7 @@
                 deleteSynced = true;
             } catch (error) {
                 if (error.status === 401) {
-                    toast('⚠️ 登录已失效，请重新登录');
+                    toast('登录已失效，请重新登录');
                     return;
                 }
                 if (error.status === 404) {
@@ -2653,7 +2775,7 @@
                     console.log('Delete API network unavailable, recorded delete in outbox:', error.message);
                 } else {
                     // 明确的服务端错误（403/500 等）向用户报错，不伪装成离线成功
-                    toast(`❌ 删除失败: ${error.message || '服务端异常 (' + error.status + ')'}`);
+                    toast(`删除失败: ${error.message || '服务端异常 (' + error.status + ')'}`);
                     return;
                 }
             }
@@ -2666,7 +2788,7 @@
             closeModal('feature');
             render();
             initMainMap();
-            toast(deleteSynced ? '🗑️ 记录已删除' : '已在本地删除 (离线队列待同步)');
+            toast(deleteSynced ? '记录已删除' : '已在本地删除 (离线队列待同步)');
         }
 
         // ========== Modal ==========
@@ -2719,29 +2841,29 @@
             document.getElementById('guide-step-icon').textContent = step.icon;
             document.getElementById('guide-step-title').textContent = step.title;
             document.getElementById('guide-step-desc').textContent = step.desc;
-            
+
             // Action button
             const actionEl = document.getElementById('guide-step-action');
             if (step.action === 'mode') {
                 actionEl.innerHTML = `
                     <div style="display:flex;gap:8px;justify-content:center">
-                        <button class="btn btn-ghost" onclick="switchMode('travel');nextGuide()"><span>✈️</span><span>旅行</span></button>
-                        <button class="btn btn-ghost" onclick="switchMode('food');nextGuide()"><span>🍜</span><span>美食</span></button>
-                        <button class="btn btn-ghost" onclick="switchMode('love');nextGuide()"><span>💕</span><span>情侣</span></button>
+                        <button class="btn btn-ghost" onclick="switchMode('travel');nextGuide()"><span></span><span>旅行</span></button>
+                        <button class="btn btn-ghost" onclick="switchMode('food');nextGuide()"><span></span><span>美食</span></button>
+                        <button class="btn btn-ghost" onclick="switchMode('love');nextGuide()"><span></span><span>情侣</span></button>
                     </div>`;
             } else if (step.action === 'add') {
-                actionEl.innerHTML = '<button class="btn btn-primary" onclick="closeModal(\'guide\');openModal(\'add\')">📷 开始添加</button>';
+                actionEl.innerHTML = '<button class="btn btn-primary" onclick="closeModal(\'guide\');openModal(\'add\')">开始添加</button>';
             } else if (step.action === 'map') {
-                actionEl.innerHTML = '<button class="btn btn-primary" onclick="closeModal(\'guide\');document.querySelector(\'.map-section\')?.scrollIntoView({behavior:window.AppMotion?.reduced ? \'instant\' : \'smooth\'})">🗺️ 查看地图</button>';
+                actionEl.innerHTML = '<button class="btn btn-primary" onclick="closeModal(\'guide\');showMainMap()">查看地图</button>';
             }
-            
+
             // Navigation
             document.getElementById('guide-prev').style.display = state.guideStep > 0 ? 'block' : 'none';
             document.getElementById('guide-next').textContent = state.guideStep < GUIDE.length - 1 ? '下一步' : '完成';
-            
+
             // Dots
             const dots = document.getElementById('guide-dots');
-            dots.innerHTML = GUIDE.map((_, i) => 
+            dots.innerHTML = GUIDE.map((_, i) =>
                 `<div style="width:8px;height:8px;border-radius:50%;background:${i === state.guideStep ? 'var(--primary)' : 'var(--border)'};transition:var(--transition)"></div>`
             ).join('');
         }
@@ -2778,51 +2900,51 @@
                         located: located.length,
                         unlocated: filtered.length - located.length
                     };
-                    showFeatureModal('📍 EXIF智能定位', `
+                    showFeatureModal('EXIF智能定位', `
                         <div style="margin-bottom:20px">
                             <div class="stats-grid">
                                 <div class="stat-card">
-                                    <div class="stat-card-icon">📷</div>
+                                    <div class="stat-card-icon"></div>
                                     <div class="stat-card-num">${exifStats.total}</div>
                                     <div class="stat-card-label">总记录</div>
                                 </div>
                                 <div class="stat-card">
-                                    <div class="stat-card-icon">✅</div>
+                                    <div class="stat-card-icon"></div>
                                     <div class="stat-card-num">${exifStats.located}</div>
                                     <div class="stat-card-label">已定位</div>
                                 </div>
                                 <div class="stat-card">
-                                    <div class="stat-card-icon">⚠️</div>
+                                    <div class="stat-card-icon"></div>
                                     <div class="stat-card-num">${exifStats.unlocated}</div>
                                     <div class="stat-card-label">待定位</div>
                                 </div>
                             </div>
                         </div>
                         <div style="padding:16px;background:var(--bg-elevated);border-radius:var(--radius-sm);margin-bottom:16px">
-                            <h4 style="margin-bottom:8px">📸 EXIF自动提取</h4>
+                            <h4 style="margin-bottom:8px">EXIF自动提取</h4>
                             <p style="font-size:13px;color:var(--text-sec);margin-bottom:12px">
                                 上传带有GPS信息的照片，系统会自动提取坐标并标记到地图上
                             </p>
                             <div style="display:flex;flex-direction:column;gap:8px">
                                 <div style="display:flex;align-items:center;gap:8px;font-size:13px">
-                                    <span style="color:var(--primary)">✓</span> 支持JPG/PNG/HEIC格式
+                                    <span style="color:var(--primary)"></span> 支持JPG/PNG/HEIC格式
                                 </div>
                                 <div style="display:flex;align-items:center;gap:8px;font-size:13px">
-                                    <span style="color:var(--primary)">✓</span> 自动提取GPS经纬度
+                                    <span style="color:var(--primary)"></span> 自动提取GPS经纬度
                                 </div>
                                 <div style="display:flex;align-items:center;gap:8px;font-size:13px">
-                                    <span style="color:var(--primary)">✓</span> 自动提取拍摄时间
+                                    <span style="color:var(--primary)"></span> 自动提取拍摄时间
                                 </div>
                                 <div style="display:flex;align-items:center;gap:8px;font-size:13px">
-                                    <span style="color:var(--primary)">✓</span> 无GPS照片可手动定位
+                                    <span style="color:var(--primary)"></span> 无GPS照片可手动定位
                                 </div>
                             </div>
                         </div>
                         <div style="padding:16px;background:var(--mode-bg);border-radius:var(--radius-sm)">
-                            <h4 style="margin-bottom:8px">📍 待定位照片</h4>
+                            <h4 style="margin-bottom:8px">待定位照片</h4>
                             ${filtered.filter(r => !r.latitude || !r.longitude).slice(0, 5).map(r => `
                                 <div style="display:flex;align-items:center;gap:8px;padding:8px 0;border-bottom:1px solid var(--border)">
-                                    <span style="font-size:16px">📷</span>
+                                    <span style="font-size:16px"></span>
                                     <div style="flex:1">
                                         <div style="font-size:13px;font-weight:500">${escapeHtml(r.title)}</div>
                                         <div style="font-size:11px;color:var(--text-muted)">${escapeHtml(r.date || '未知日期')}</div>
@@ -2835,7 +2957,7 @@
                     break;
 
                 case 'map':
-                    showFeatureModal('🗺️ 足迹地图', `
+                    showFeatureModal('足迹地图', `
                         <div style="margin-bottom:12px;display:flex;justify-content:space-between;gap:12px;align-items:center">
                             <div>
                                 <div style="font-size:14px;font-weight:600">${located.length} 个已定位地点</div>
@@ -2845,7 +2967,7 @@
                         </div>
                         <div id="modal-map" style="height:360px;border-radius:var(--radius-sm);overflow:hidden;background:var(--bg-elevated);margin-bottom:14px"></div>
                         <div>
-                            ${located.map(r => `<div class="list-item" onclick="viewRecord('${r.id}')"><div class="list-icon">📍</div><div class="list-content"><div class="list-title">${escapeHtml(r.title)}</div><div class="list-desc">${escapeHtml(r.location || `GPS ${r.latitude}, ${r.longitude}`)} · ${escapeHtml(r.date || '')}</div></div></div>`).join('') || '<p style="text-align:center;color:var(--text-muted);padding:24px">暂无已定位记录，请上传带 GPS 的照片或搜索地点后保存。</p>'}
+                            ${located.map(r => `<div class="list-item" onclick="viewRecord('${r.id}')"><div class="list-icon"></div><div class="list-content"><div class="list-title">${escapeHtml(r.title)}</div><div class="list-desc">${escapeHtml(r.location || `GPS ${r.latitude}, ${r.longitude}`)} · ${escapeHtml(r.date || '')}</div></div></div>`).join('') || '<p style="text-align:center;color:var(--text-muted);padding:24px">暂无已定位记录，请上传带 GPS 的照片或搜索地点后保存。</p>'}
                         </div>
                     `);
                     setTimeout(() => initFootprintMap(), 100);
@@ -2856,11 +2978,11 @@
                         toast('需要至少2个有位置的记录才能回放');
                         break;
                     }
-                    
+
                     // 按时间排序
                     const sorted = [...located].sort((a, b) => new Date(a.date || a.createdAt) - new Date(b.date || b.createdAt));
-                    
-                    showFeatureModal('🛤️ 轨迹回放', `
+
+                    showFeatureModal('轨迹回放', `
                         <div style="margin-bottom:16px">
                             <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:12px">
                                 <div>
@@ -2872,7 +2994,7 @@
                             <div id="replay-map" style="height:300px;border-radius:var(--radius-sm);overflow:hidden;background:var(--bg-elevated)"></div>
                         </div>
                         <div>
-                            <h4 style="margin-bottom:8px">📍 途经地点</h4>
+                            <h4 style="margin-bottom:8px">途经地点</h4>
                             ${sorted.map((r, i) => `
                                 <div data-replay-row="${i}" style="display:flex;align-items:center;gap:12px;padding:10px 0;border-bottom:1px solid var(--border)">
                                     <div data-replay-dot="${i}" style="width:24px;height:24px;border-radius:50%;background:var(--gradient);color:white;display:flex;align-items:center;justify-content:center;font-size:12px;font-weight:600">${i+1}</div>
@@ -2884,7 +3006,7 @@
                             `).join('')}
                         </div>
                     `);
-                    
+
                     // 初始化增强回放
                     setTimeout(() => {
                         initReplayMap(sorted);
@@ -2911,23 +3033,23 @@
                         if (!grouped[month]) grouped[month] = [];
                         grouped[month].push(r);
                     });
-                    
+
                     const months = Object.keys(grouped).sort().reverse();
-                    
+
                     // Love mode: anniversary detection
                     const togetherConfig = JSON.parse(localStorage.getItem('footprint_config') || '{}');
                     const togetherDate = togetherConfig.togetherDate || localStorage.getItem('together_date');
-                    
-                    showFeatureModal('✨ 时光轨迹 · 岁月画卷', `
+
+                    showFeatureModal('时光轨迹 · 岁月画卷', `
                         <div style="margin-bottom: 16px; display: flex; justify-content: space-between; align-items: center; padding: 10px 14px; background: var(--bg-elevated); border: 1px solid var(--border); border-radius: 12px; font-size: 13px;">
-                            <span>🗓️ 共记录 <strong>${sortedTimeline.length}</strong> 篇珍贵回忆 · 沉淀于 <strong>${months.length}</strong> 个月份</span>
+                            <span>共记录 <strong>${sortedTimeline.length}</strong> 篇珍贵回忆 · 沉淀于 <strong>${months.length}</strong> 个月份</span>
                             <span style="color: var(--text-muted); font-size: 12px;">时光倒序</span>
                         </div>
                         <div class="luxury-timeline">
                             ${months.map(month => `
                                 <div class="timeline-month-header">
                                     <div class="timeline-month-tag">
-                                        <span>🗓️</span>
+                                        <span></span>
                                         <span>${formatMonth(month)}</span>
                                         <span style="font-size: 11px; opacity: 0.7; font-weight: normal;">(${grouped[month].length} 篇)</span>
                                     </div>
@@ -2943,12 +3065,12 @@
                                             if (milestones.includes(dayNum)) {
                                                 const years = Math.floor(dayNum / 365);
                                                 const label = years > 0 ? `${years}周年纪念` : `第${dayNum}天纪念`;
-                                                anniversaryBadge = `<div class="anniversary-badge" style="margin-bottom:8px">🎉 相伴${label}</div>`;
+                                                anniversaryBadge = `<div class="anniversary-badge" style="margin-bottom:8px">相伴${label}</div>`;
                                             }
                                         }
                                     }
                                     const dotClass = r.mode === 'food' ? 'dot-food' : (r.mode === 'love' ? 'dot-love' : '');
-                                    const categoryLabel = r.mode === 'food' ? '🍜 美食寻味' : (r.mode === 'love' ? '💕 专属回忆' : '✈️ 旅行探索');
+                                    const categoryLabel = r.mode === 'food' ? '美食寻味' : (r.mode === 'love' ? '专属回忆' : '旅行探索');
                                     const hasPhotos = r.images && r.images.length > 0;
 
                                     return `
@@ -2956,13 +3078,13 @@
                                         <div class="timeline-node-dot ${dotClass}"></div>
                                         <div class="timeline-top-bar">
                                             <div class="timeline-date-chip">
-                                                <span>📅</span><span>${escapeHtml(r.date || '未知日期')}</span>
+                                                <span></span><span>${escapeHtml(r.date || '未知日期')}</span>
                                             </div>
                                             <div style="display:flex;gap:6px;align-items:center">
                                                 <span class="photo-card-tag ${r.mode === 'food' ? 'tag-food' : (r.mode === 'love' ? 'tag-love' : 'tag-travel')}" style="position:static;font-size:10px;padding:2px 8px;">
                                                     ${categoryLabel}
                                                 </span>
-                                                ${r.location ? `<span style="font-size:11px;color:var(--text-muted)">📍 ${escapeHtml(r.location)}</span>` : ''}
+                                                ${r.location ? `<span style="font-size:11px;color:var(--text-muted)">${escapeHtml(r.location)}</span>` : ''}
                                             </div>
                                         </div>
                                         ${anniversaryBadge}
@@ -2975,12 +3097,12 @@
                                                 `).join('')}
                                             </div>
                                             <div style="font-size:11px;color:var(--text-muted);margin-top:6px;">
-                                                📷 ${r.images.length} 张珍贵照片 · 点击查看高清大图
+                                                ${r.images.length} 张珍贵照片 · 点击查看高清大图
                                             </div>
                                         ` : ''}
                                     </div>`;
                                 }).join('')}
-                            `).join('') || '<p style="text-align:center;color:var(--text-muted);padding:40px 0">暂无足迹记录，快去记录你的第一站旅途吧 ✨</p>'}
+                            `).join('') || '<p style="text-align:center;color:var(--text-muted);padding:40px 0">暂无足迹记录，快去记录你的第一站旅途吧 </p>'}
                         </div>
                     `);
                     break;
@@ -2995,7 +3117,7 @@
                             if (parts[0]) cities.add(parts[0]);
                         }
                     });
-                    
+
                     // 计算月度数据
                     const monthData = {};
                     filtered.forEach(r => {
@@ -3005,36 +3127,36 @@
                         }
                     });
                     const recentMonths = Object.keys(monthData).sort().reverse().slice(0, 6);
-                    
-                    showFeatureModal('📊 统计报告', `
+
+                    showFeatureModal('统计报告', `
                         <div style="margin-bottom:24px">
                             <div class="stats-grid">
                                 <div class="stat-card">
-                                    <div class="stat-card-icon">${MODES[state.filter]?.icon || '👣'}</div>
+                                    <div class="stat-card-icon">${MODES[state.filter]?.icon || ''}</div>
                                     <div class="stat-card-num">${filtered.length}</div>
                                     <div class="stat-card-label">总记录</div>
                                 </div>
                                 <div class="stat-card">
-                                    <div class="stat-card-icon">📍</div>
+                                    <div class="stat-card-icon"></div>
                                     <div class="stat-card-num">${locationCount}</div>
                                     <div class="stat-card-label">地点数</div>
                                 </div>
                                 <div class="stat-card">
-                                    <div class="stat-card-icon">📸</div>
+                                    <div class="stat-card-icon"></div>
                                     <div class="stat-card-num">${totalPhotos}</div>
                                     <div class="stat-card-label">照片数</div>
                                 </div>
                                 <div class="stat-card">
-                                    <div class="stat-card-icon">✅</div>
+                                    <div class="stat-card-icon"></div>
                                     <div class="stat-card-num">${located.length}</div>
                                     <div class="stat-card-label">已定位</div>
                                 </div>
                             </div>
                         </div>
-                        
+
                         ${recentMonths.length > 0 ? `
                         <div style="margin-bottom:24px">
-                            <h4 style="margin-bottom:12px">📈 月度趋势</h4>
+                            <h4 style="margin-bottom:12px">月度趋势</h4>
                             <div style="display:flex;align-items:flex-end;gap:8px;height:100px;padding:0 4px">
                                 ${recentMonths.reverse().map(m => {
                                     const max = Math.max(...Object.values(monthData));
@@ -3049,9 +3171,9 @@
                             </div>
                         </div>
                         ` : ''}
-                        
+
                         <div>
-                            <h4 style="margin-bottom:12px">📍 去过的地方</h4>
+                            <h4 style="margin-bottom:12px">去过的地方</h4>
                             <div style="display:flex;flex-wrap:wrap;gap:8px">
                                 ${[...locationSet].slice(0, 20).map(loc => `
                                     <span style="padding:6px 12px;background:var(--mode-bg);border-radius:var(--radius-full);font-size:13px">${escapeHtml(loc)}</span>
@@ -3064,15 +3186,15 @@
                 // ========== 其他功能 ==========
                 case 'badges':
                     const badges = [];
-                    if (filtered.length >= 1) badges.push({icon:'🌟',name:'初次记录',desc:'完成第一条记录'});
-                    if (filtered.length >= 10) badges.push({icon:'🔟',name:'十全十美',desc:'记录10条'});
-                    if (filtered.length >= 50) badges.push({icon:'🏅',name:'资深玩家',desc:'记录50条'});
-                    if (locationCount >= 5) badges.push({icon:'🗺️',name:'旅行达人',desc:'去过5个地方'});
-                    if (totalPhotos >= 50) badges.push({icon:'📸',name:'摄影师',desc:'上传50张照片'});
-                    if (located.length >= 10) badges.push({icon:'📍',name:'定位达人',desc:'10条已定位'});
-                    showFeatureModal('🏆 成就徽章', `
+                    if (filtered.length >= 1) badges.push({icon:'',name:'初次记录',desc:'完成第一条记录'});
+                    if (filtered.length >= 10) badges.push({icon:'',name:'十全十美',desc:'记录10条'});
+                    if (filtered.length >= 50) badges.push({icon:'',name:'资深玩家',desc:'记录50条'});
+                    if (locationCount >= 5) badges.push({icon:'',name:'旅行达人',desc:'去过5个地方'});
+                    if (totalPhotos >= 50) badges.push({icon:'',name:'摄影师',desc:'上传50张照片'});
+                    if (located.length >= 10) badges.push({icon:'',name:'定位达人',desc:'10条已定位'});
+                    showFeatureModal('成就徽章', `
                         <div style="margin-bottom:16px;text-align:center">
-                            <div style="font-size:48px;margin-bottom:8px">🏆</div>
+                            <div style="font-size:48px;margin-bottom:8px"></div>
                             <div style="font-size:24px;font-weight:700;color:var(--primary)">${badges.length}/6</div>
                             <div style="font-size:13px;color:var(--text-muted)">已解锁成就</div>
                         </div>
@@ -3082,88 +3204,88 @@
                     `);
                     break;
                 case 'weather':
-                    showFeatureModal('🌤️ 天气查询', `
+                    showFeatureModal('天气查询', `
                         <div style="margin-bottom:16px">
-                            <div class="form-label">📍 查询城市</div>
+                            <div class="form-label">查询城市</div>
                             <div style="display:flex;gap:8px">
                                 <input type="text" class="form-input" id="weather-city" value="${escapeHtml(filtered.find(r=>r.location)?.location||'北京')}" placeholder="输入城市">
                                 <button class="btn btn-primary" onclick="queryWeather()">查询</button>
                             </div>
                         </div>
                         <div id="weather-result" style="text-align:center;padding:20px">
-                            <div style="font-size:48px;margin-bottom:12px">🌤️</div>
+                            <div style="font-size:48px;margin-bottom:12px"></div>
                             <p style="color:var(--text-sec)">点击查询获取天气</p>
                         </div>
                     `);
                     break;
                 case 'album':
-                    showFeatureModal('📸 相册', `<div style="display:grid;grid-template-columns:repeat(3,1fr);gap:10px">${filtered.filter(r=>r.images?.length).flatMap(r=>r.images.map(img=>`<img src="${resolveAssetUrl(img)}" style="width:100%;aspect-ratio:1;object-fit:cover;border-radius:10px">`)).join('')||'<p style="text-align:center;color:var(--text-muted);grid-column:3">暂无照片</p>'}</div>`);
+                    showFeatureModal('相册', `<div style="display:grid;grid-template-columns:repeat(3,1fr);gap:10px">${filtered.filter(r=>r.images?.length).flatMap(r=>r.images.map(img=>`<img src="${resolveAssetUrl(img)}" style="width:100%;aspect-ratio:1;object-fit:cover;border-radius:10px">`)).join('')||'<p style="text-align:center;color:var(--text-muted);grid-column:3">暂无照片</p>'}</div>`);
                     break;
                 case 'plan':
                     const plans = JSON.parse(localStorage.getItem('travel_plans')||'[]');
-                    showFeatureModal('📝 行程规划', `<div style="margin-bottom:16px;display:flex;gap:8px"><input type="text" class="form-input" id="plan-input" placeholder="添加行程..."><button class="btn btn-primary" onclick="addPlan()">添加</button></div><div>${plans.map((p,i)=>`<div class="list-item"><div class="list-icon">📌</div><div class="list-content"><div class="list-title">${escapeHtml(p.title)}</div><div class="list-desc">${escapeHtml(p.date||'')}</div></div><div class="list-action" onclick="removePlan(${i})">✕</div></div>`).join('')||'<p style="text-align:center;color:var(--text-muted)">暂无行程</p>'}</div>`);
+                    showFeatureModal('行程规划', `<div style="margin-bottom:16px;display:flex;gap:8px"><input type="text" class="form-input" id="plan-input" placeholder="添加行程..."><button class="btn btn-primary" onclick="addPlan()">添加</button></div><div>${plans.map((p,i)=>`<div class="list-item"><div class="list-icon"></div><div class="list-content"><div class="list-title">${escapeHtml(p.title)}</div><div class="list-desc">${escapeHtml(p.date||'')}</div></div><div class="list-action" onclick="removePlan(${i})">✕</div></div>`).join('')||'<p style="text-align:center;color:var(--text-muted)">暂无行程</p>'}</div>`);
                     break;
                 case 'cost':
                     const costs = filtered.filter(r=>r.price);
-                    showFeatureModal('💰 费用记录', `<div>${costs.map(r=>`<div class="list-item"><div class="list-icon">💰</div><div class="list-content"><div class="list-title">${escapeHtml(r.title)}</div><div class="list-desc">${escapeHtml(r.date||'')}</div></div><div style="font-weight:600;color:var(--primary)">¥${escapeHtml(r.price)}</div></div>`).join('')||'<p style="text-align:center;color:var(--text-muted)">暂无费用</p>'}${costs.length?`<div style="margin-top:16px;padding-top:16px;border-top:1px solid var(--border);text-align:right;font-weight:600">总计: ¥${costs.reduce((s,r)=>s+r.price,0)}</div>`:''}</div>`);
+                    showFeatureModal('费用记录', `<div>${costs.map(r=>`<div class="list-item"><div class="list-icon"></div><div class="list-content"><div class="list-title">${escapeHtml(r.title)}</div><div class="list-desc">${escapeHtml(r.date||'')}</div></div><div style="font-weight:600;color:var(--primary)">¥${escapeHtml(r.price)}</div></div>`).join('')||'<p style="text-align:center;color:var(--text-muted)">暂无费用</p>'}${costs.length?`<div style="margin-top:16px;padding-top:16px;border-top:1px solid var(--border);text-align:right;font-weight:600">总计: ¥${costs.reduce((s,r)=>s+r.price,0)}</div>`:''}</div>`);
                     break;
                 case 'diary':
-                    showFeatureModal('📖 日记', `<div>${filtered.filter(r=>r.description).map(r=>`<div class="list-item" style="flex-direction:column;align-items:flex-start"><div style="display:flex;justify-content:space-between;width:100%;margin-bottom:8px"><div class="list-title">${escapeHtml(r.title)}</div><div style="font-size:12px;color:var(--text-muted)">${escapeHtml(r.date||'')}</div></div><div style="font-size:13px;color:var(--text-sec);white-space:pre-wrap;">${escapeHtml(r.description)}</div></div>`).join('')||'<p style="text-align:center;color:var(--text-muted)">暂无日记</p>'}</div>`);
+                    showFeatureModal('日记', `<div>${filtered.filter(r=>r.description).map(r=>`<div class="list-item" style="flex-direction:column;align-items:flex-start"><div style="display:flex;justify-content:space-between;width:100%;margin-bottom:8px"><div class="list-title">${escapeHtml(r.title)}</div><div style="font-size:12px;color:var(--text-muted)">${escapeHtml(r.date||'')}</div></div><div style="font-size:13px;color:var(--text-sec);white-space:pre-wrap;">${escapeHtml(r.description)}</div></div>`).join('')||'<p style="text-align:center;color:var(--text-muted)">暂无日记</p>'}</div>`);
                     break;
                 case 'checkin':
-                    showFeatureModal('📍 打卡', `<div>${filtered.filter(r=>r.location).map(r=>`<div class="list-item"><div class="list-icon">📍</div><div class="list-content"><div class="list-title">${escapeHtml(r.location)}</div><div class="list-desc">${escapeHtml(r.date||'')} · ${escapeHtml(r.title)}</div></div><div style="color:var(--primary)">✓</div></div>`).join('')||'<p style="text-align:center;color:var(--text-muted)">暂无打卡</p>'}</div>`);
+                    showFeatureModal('打卡', `<div>${filtered.filter(r=>r.location).map(r=>`<div class="list-item"><div class="list-icon"></div><div class="list-content"><div class="list-title">${escapeHtml(r.location)}</div><div class="list-desc">${escapeHtml(r.date||'')} · ${escapeHtml(r.title)}</div></div><div style="color:var(--primary)"></div></div>`).join('')||'<p style="text-align:center;color:var(--text-muted)">暂无打卡</p>'}</div>`);
                     break;
                 case 'rating':
-                    showFeatureModal('⭐ 评分', `<div>${filtered.filter(r=>r.rating).sort((a,b)=>b.rating-a.rating).map(r=>`<div class="list-item"><div class="list-icon">🍜</div><div class="list-content"><div class="list-title">${escapeHtml(r.title)}</div><div class="list-desc">${escapeHtml(r.location||'')}</div></div><div style="color:#F59E0B">${'⭐'.repeat(r.rating)}</div></div>`).join('')||'<p style="text-align:center;color:var(--text-muted)">暂无评分</p>'}</div>`);
+                    showFeatureModal('评分', `<div>${filtered.filter(r=>r.rating).sort((a,b)=>b.rating-a.rating).map(r=>`<div class="list-item"><div class="list-icon"></div><div class="list-content"><div class="list-title">${escapeHtml(r.title)}</div><div class="list-desc">${escapeHtml(r.location||'')}</div></div><div style="color:#F59E0B">${''.repeat(r.rating)}</div></div>`).join('')||'<p style="text-align:center;color:var(--text-muted)">暂无评分</p>'}</div>`);
                     break;
                 case 'tags':
                     const tags = {}; filtered.forEach(r=>{ if(r.location) tags[r.location]=(tags[r.location]||0)+1; });
-                    showFeatureModal('🏷️ 分类标签', `<div style="display:flex;flex-wrap:wrap;gap:8px">${Object.entries(tags).map(([t,c])=>`<span style="padding:8px 16px;background:var(--mode-bg);border-radius:var(--radius-full);font-size:14px">${escapeHtml(t)} (${c})</span>`).join('')||'<p style="text-align:center;color:var(--text-muted)">暂无标签</p>'}</div>`);
+                    showFeatureModal('分类标签', `<div style="display:flex;flex-wrap:wrap;gap:8px">${Object.entries(tags).map(([t,c])=>`<span style="padding:8px 16px;background:var(--mode-bg);border-radius:var(--radius-full);font-size:14px">${escapeHtml(t)} (${c})</span>`).join('')||'<p style="text-align:center;color:var(--text-muted)">暂无标签</p>'}</div>`);
                     break;
                 case 'wishlist':
                     const wishes = JSON.parse(localStorage.getItem('wishes')||'[]');
-                    showFeatureModal('❤️ 愿望清单', `<div style="margin-bottom:16px;display:flex;gap:8px"><input type="text" class="form-input" id="wish-input" placeholder="添加愿望..."><button class="btn btn-primary" onclick="addWish()">添加</button></div><div>${wishes.map((w,i)=>`<div class="list-item"><div class="list-icon">${w.done?'✅':'⭕'}</div><div class="list-content" style="${w.done?'text-decoration:line-through;opacity:0.6':''}"><div class="list-title">${escapeHtml(w.title)}</div><div class="list-desc">${escapeHtml(w.date||'')}</div></div><div style="display:flex;gap:8px"><div class="list-action" onclick="toggleWish(${i})">✓</div><div class="list-action" onclick="removeWish(${i})">✕</div></div></div>`).join('')||'<p style="text-align:center;color:var(--text-muted)">暂无愿望</p>'}</div>`);
+                    showFeatureModal('愿望清单', `<div style="margin-bottom:16px;display:flex;gap:8px"><input type="text" class="form-input" id="wish-input" placeholder="添加愿望..."><button class="btn btn-primary" onclick="addWish()">添加</button></div><div>${wishes.map((w,i)=>`<div class="list-item"><div class="list-icon">${w.done?'':'⭕'}</div><div class="list-content" style="${w.done?'text-decoration:line-through;opacity:0.6':''}"><div class="list-title">${escapeHtml(w.title)}</div><div class="list-desc">${escapeHtml(w.date||'')}</div></div><div style="display:flex;gap:8px"><div class="list-action" onclick="toggleWish(${i})"></div><div class="list-action" onclick="removeWish(${i})">✕</div></div></div>`).join('')||'<p style="text-align:center;color:var(--text-muted)">暂无愿望</p>'}</div>`);
                     break;
                 case 'taste':
                     const tasteData = {}; filtered.forEach(r=>{ if(r.location){const loc=r.location.split('区')[0].split('市')[0]; tasteData[loc]=(tasteData[loc]||0)+1;} });
                     const tasteSorted = Object.entries(tasteData).sort((a,b)=>b[1]-a[1]).slice(0,8);
                     const maxC = tasteSorted.length?tasteSorted[0][1]:1;
-                    showFeatureModal('👅 口味偏好', `<div><h4 style="margin-bottom:12px">📊 常去地点</h4>${tasteSorted.map(([n,c])=>`<div style="margin-bottom:10px"><div style="display:flex;justify-content:space-between;margin-bottom:4px;font-size:13px"><span>${escapeHtml(n)}</span><span style="color:var(--text-muted)">${c}次</span></div><div style="height:6px;background:var(--border);border-radius:3px;overflow:hidden"><div style="height:100%;background:var(--gradient);width:${(c/maxC*100)}%;border-radius:3px"></div></div></div>`).join('')||'<p style="text-align:center;color:var(--text-muted)">暂无数据</p>'}</div>`);
+                    showFeatureModal('口味偏好', `<div><h4 style="margin-bottom:12px">常去地点</h4>${tasteSorted.map(([n,c])=>`<div style="margin-bottom:10px"><div style="display:flex;justify-content:space-between;margin-bottom:4px;font-size:13px"><span>${escapeHtml(n)}</span><span style="color:var(--text-muted)">${c}次</span></div><div style="height:6px;background:var(--border);border-radius:3px;overflow:hidden"><div style="height:100%;background:var(--gradient);width:${(c/maxC*100)}%;border-radius:3px"></div></div></div>`).join('')||'<p style="text-align:center;color:var(--text-muted)">暂无数据</p>'}</div>`);
                     break;
                 case 'ingredients':
                     const ingredients = JSON.parse(localStorage.getItem('ingredients')||'[]');
-                    showFeatureModal('🥬 寻味食材库 · 私房备料', `
+                    showFeatureModal('寻味食材库 · 私房备料', `
                         <div style="background:var(--bg-elevated);border:1px solid var(--border);border-radius:var(--radius);padding:18px;margin-bottom:18px;">
-                            <div style="font-size:12px;color:var(--text-muted);margin-bottom:8px;">💡 记录家里冰箱或常做料理的备用食材：</div>
+                            <div style="font-size:12px;color:var(--text-muted);margin-bottom:8px;">记录家里冰箱或常做料理的备用食材：</div>
                             <div style="display:flex;gap:8px">
                                 <input type="text" class="form-input" id="ingredient-input" placeholder="输入食材名称（如: 牛里脊、松茸、意面...）" onkeypress="if(event.key==='Enter')addIngredient()">
-                                <button class="btn btn-primary" onclick="addIngredient()" style="white-space:nowrap;padding:0 20px;">➕ 存入</button>
+                                <button class="btn btn-primary" onclick="addIngredient()" style="white-space:nowrap;padding:0 20px;">存入</button>
                             </div>
                         </div>
                         <div style="margin-bottom:20px;">
                             <div style="font-size:13px;font-weight:700;color:var(--text);margin-bottom:10px;display:flex;justify-content:space-between;">
-                                <span>📦 当前库存食材 (${ingredients.length})</span>
+                                <span>当前库存食材 (${ingredients.length})</span>
                                 ${ingredients.length ? '<span style="font-size:11px;color:var(--text-muted)">点击 ✕ 移除</span>' : ''}
                             </div>
                             <div style="display:flex;flex-wrap:wrap;gap:8px;min-height:50px;align-items:center;">
                                 ${ingredients.map((ing,i)=>`
                                     <span style="padding:6px 14px;background:rgba(16,185,129,0.12);border:1px solid rgba(16,185,129,0.4);border-radius:999px;font-size:13px;font-weight:600;color:#10B981;display:inline-flex;align-items:center;gap:8px;">
-                                        <span>🥬 ${escapeHtml(ing)}</span>
+                                        <span>${escapeHtml(ing)}</span>
                                         <span onclick="removeIngredient(${i})" style="cursor:pointer;opacity:0.75;font-weight:800;" title="删除">✕</span>
                                     </span>
-                                `).join('') || '<div style="color:var(--text-muted);font-size:13px;padding:12px 0;">食材库空空如也，快从下方快捷添加吧 ✨</div>'}
+                                `).join('') || '<div style="color:var(--text-muted);font-size:13px;padding:12px 0;">食材库空空如也，快从下方快捷添加吧 </div>'}
                             </div>
                         </div>
                         <div style="padding:16px;background:var(--bg-elevated);border:1px solid var(--border);border-radius:var(--radius);">
-                            <div style="font-size:12px;font-weight:700;color:var(--text-muted);margin-bottom:10px;">🌟 快捷加入灵感分类：</div>
+                            <div style="font-size:12px;font-weight:700;color:var(--text-muted);margin-bottom:10px;">快捷加入灵感分类：</div>
                             <div style="margin-bottom:8px;">
-                                <div style="font-size:11px;color:var(--text-muted);margin-bottom:4px;">🥬 蔬菜菌菇:</div>
+                                <div style="font-size:11px;color:var(--text-muted);margin-bottom:4px;">蔬菜菌菇:</div>
                                 <div style="display:flex;flex-wrap:wrap;gap:6px">
                                     ${['番茄','土豆','洋葱','青椒','大蒜','西兰花','金针菇','生菜'].map(item=>`<button type="button" onclick="quickAddIngredient('${item}')" class="btn btn-xs btn-ghost" style="padding:3px 10px;border-radius:999px;background:var(--bg-card);border:1px solid var(--border);font-size:11px;">+${item}</button>`).join('')}
                                 </div>
                             </div>
                             <div>
-                                <div style="font-size:11px;color:var(--text-muted);margin-bottom:4px;">🥩 优质肉禽与主食:</div>
+                                <div style="font-size:11px;color:var(--text-muted);margin-bottom:4px;">优质肉禽与主食:</div>
                                 <div style="display:flex;flex-wrap:wrap;gap:6px">
                                     ${['牛肉','鸡胸肉','五花肉','虾仁','鸡蛋','豆腐','乌冬面','意面'].map(item=>`<button type="button" onclick="quickAddIngredient('${item}')" class="btn btn-xs btn-ghost" style="padding:3px 10px;border-radius:999px;background:var(--bg-card);border:1px solid var(--border);font-size:11px;">+${item}</button>`).join('')}
                                 </div>
@@ -3174,13 +3296,13 @@
 
                 case 'anniversary':
                     const anniversaries = JSON.parse(localStorage.getItem('anniversaries')||'[]');
-                    showFeatureModal('📅 甜蜜纪念日 · 时光里程碑', `
+                    showFeatureModal('甜蜜纪念日 · 时光里程碑', `
                         <div style="background:var(--bg-elevated);border:1px solid var(--border);border-radius:var(--radius);padding:16px;margin-bottom:18px;">
                             <div style="font-size:12px;color:var(--text-muted);margin-bottom:8px;">添加重要的纪念日或重要日子：</div>
                             <div style="display:flex;gap:8px;flex-wrap:wrap;">
                                 <input type="text" class="form-input" id="anniversary-name" placeholder="纪念日名称（如: 认识TA的日子 / 订婚纪念）" style="flex:1;min-width:180px;">
                                 <input type="date" class="form-input" id="anniversary-date" style="width:160px;">
-                                <button class="btn btn-primary" onclick="addAnniversary()" style="padding:0 20px;font-weight:700;">➕ 添加</button>
+                                <button class="btn btn-primary" onclick="addAnniversary()" style="padding:0 20px;font-weight:700;">添加</button>
                             </div>
                         </div>
                         <div>
@@ -3189,10 +3311,10 @@
                                 const future = diff < 0;
                                 return `
                                     <div class="list-item" style="background:var(--bg-card);border:1px solid var(--border);border-radius:var(--radius-sm);padding:14px 16px;margin-bottom:10px;transition:var(--transition);">
-                                        <div style="font-size:24px;margin-right:12px;">🎉</div>
+                                        <div style="font-size:24px;margin-right:12px;"></div>
                                         <div class="list-content" style="flex:1">
                                             <div style="font-weight:700;font-size:14px;color:var(--text);">${escapeHtml(a.name)}</div>
-                                            <div style="font-size:12px;color:var(--text-muted);margin-top:2px;">📅 ${escapeHtml(a.date)}</div>
+                                            <div style="font-size:12px;color:var(--text-muted);margin-top:2px;">${escapeHtml(a.date)}</div>
                                         </div>
                                         <div style="text-align:right;margin-right:16px;">
                                             <div style="font-size:22px;font-weight:800;color:#EC4899;line-height:1">${Math.abs(diff)}</div>
@@ -3201,18 +3323,18 @@
                                         <button class="btn btn-ghost btn-sm" onclick="removeAnniversary(${i})" style="color:var(--danger);padding:4px 8px;" title="删除">✕</button>
                                     </div>
                                 `;
-                            }).join('') || '<p style="text-align:center;color:var(--text-muted);padding:30px 0;">暂无记录纪念日，快添加属于你们的专属节日吧 ✨</p>'}
+                            }).join('') || '<p style="text-align:center;color:var(--text-muted);padding:30px 0;">暂无记录纪念日，快添加属于你们的专属节日吧 </p>'}
                         </div>
                     `);
                     break;
 
                 case 'notes':
                     const notes = JSON.parse(localStorage.getItem('love_notes')||'[]');
-                    showFeatureModal('💌 恋爱手账 · 悄悄话密语', `
+                    showFeatureModal('恋爱手账 · 悄悄话密语', `
                         <div style="background:var(--bg-elevated);border:1px solid var(--border);border-radius:var(--radius);padding:16px;margin-bottom:18px;">
                             <textarea class="form-textarea" id="love-note-input" placeholder="写下想对TA说的一句温柔的话、小确幸或是今天的甜蜜心事..." style="min-height:90px;line-height:1.6;"></textarea>
                             <div style="display:flex;justify-content:flex-end;margin-top:10px;">
-                                <button class="btn btn-primary" onclick="addLoveNote()" style="padding:8px 24px;font-weight:700;background:linear-gradient(135deg,#EC4899,#F43F5E);border:none;">💌 留存这份温柔</button>
+                                <button class="btn btn-primary" onclick="addLoveNote()" style="padding:8px 24px;font-weight:700;background:linear-gradient(135deg,#EC4899,#F43F5E);border:none;">留存这份温柔</button>
                             </div>
                         </div>
                         <div style="display:flex;flex-direction:column;gap:12px;">
@@ -3220,18 +3342,18 @@
                                 <div style="padding:16px;background:var(--bg-card);border-radius:var(--radius);border:1px solid var(--border);border-left:4px solid #EC4899;box-shadow:0 4px 14px rgba(0,0,0,0.06);">
                                     <div style="font-size:14px;color:var(--text);line-height:1.7;white-space:pre-wrap;margin-bottom:10px;">${escapeHtml(n.content)}</div>
                                     <div style="display:flex;justify-content:space-between;align-items:center;font-size:11px;color:var(--text-muted);padding-top:8px;border-top:1px dashed var(--border);">
-                                        <span>📅 ${escapeHtml(n.date)}</span>
+                                        <span>${escapeHtml(n.date)}</span>
                                         <span onclick="removeLoveNote(${i})" style="cursor:pointer;color:var(--danger);font-weight:600;">删除便签</span>
                                     </div>
                                 </div>
-                            `).join('') || '<p style="text-align:center;color:var(--text-muted);padding:30px 0;">还没有手账笔记，留下第一句情话吧 💕</p>'}
+                            `).join('') || '<p style="text-align:center;color:var(--text-muted);padding:30px 0;">还没有手账笔记，留下第一句情话吧 </p>'}
                         </div>
                     `);
                     break;
 
                 case 'date':
                     const dp = JSON.parse(localStorage.getItem('date_plans')||'[]');
-                    showFeatureModal('💑 约会计划 · 浪漫行程清单', `
+                    showFeatureModal('约会计划 · 浪漫行程清单', `
                         <div style="background:var(--bg-elevated);border:1px solid var(--border);border-radius:var(--radius);padding:16px;margin-bottom:18px;">
                             <div class="form-group" style="margin-bottom:10px;">
                                 <input type="text" class="form-input" id="date-plan-title" placeholder="约会主题（如: 周末游乐园约会 / 烛光晚餐）">
@@ -3241,22 +3363,22 @@
                                 <input type="text" class="form-input" id="date-plan-location" placeholder="约会地点">
                             </div>
                             <textarea class="form-textarea" id="date-plan-desc" placeholder="详细安排与备忘（如: 提前买票、带小外套...）" style="min-height:60px;margin-bottom:10px;"></textarea>
-                            <button class="btn btn-primary" style="width:100%;font-weight:700;" onclick="addDatePlan()">➕ 确定约会安排</button>
+                            <button class="btn btn-primary" style="width:100%;font-weight:700;" onclick="addDatePlan()">确定约会安排</button>
                         </div>
                         <div style="display:flex;flex-direction:column;gap:10px;">
                             ${dp.map((p,i)=>`
                                 <div style="padding:16px;background:var(--bg-card);border-radius:var(--radius);border:1px solid var(--border);">
                                     <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;">
-                                        <div style="font-weight:700;font-size:15px;color:var(--text);">✨ ${escapeHtml(p.title)}</div>
+                                        <div style="font-weight:700;font-size:15px;color:var(--text);">${escapeHtml(p.title)}</div>
                                         <button class="btn btn-ghost btn-sm" onclick="removeDatePlan(${i})" style="color:var(--danger);padding:2px 8px;">✕</button>
                                     </div>
                                     <div style="display:flex;gap:12px;font-size:12px;color:var(--text-muted);margin-bottom:6px;">
-                                        <span>📅 ${escapeHtml(p.date || '未定日期')}</span>
-                                        <span>📍 ${escapeHtml(p.location || '未定地点')}</span>
+                                        <span>${escapeHtml(p.date || '未定日期')}</span>
+                                        <span>${escapeHtml(p.location || '未定地点')}</span>
                                     </div>
                                     ${p.desc ? `<div style="font-size:13px;color:var(--text-sec);line-height:1.6;background:var(--bg-elevated);padding:8px 12px;border-radius:6px;">${escapeHtml(p.desc)}</div>` : ''}
                                 </div>
-                            `).join('') || '<p style="text-align:center;color:var(--text-muted);padding:30px 0;">暂无约会计划，计划一场专属的心动之旅吧 🎈</p>'}
+                            `).join('') || '<p style="text-align:center;color:var(--text-muted);padding:30px 0;">暂无约会计划，计划一场专属的心动之旅吧 </p>'}
                         </div>
                     `);
                     break;
@@ -3265,11 +3387,11 @@
                     const ct = JSON.parse(localStorage.getItem('couple_tasks')||'[]');
                     const doneCount = ct.filter(t=>t.done).length;
                     const percent = ct.length ? Math.round(doneCount / ct.length * 100) : 0;
-                    showFeatureModal('❤️ 甜蜜心愿任务 · 恋爱100件小事', `
+                    showFeatureModal('甜蜜心愿任务 · 恋爱100件小事', `
                         <div style="background:var(--bg-elevated);border:1px solid var(--border);border-radius:var(--radius);padding:16px;margin-bottom:18px;">
                             <div style="display:flex;gap:8px;margin-bottom:12px;">
                                 <input type="text" class="form-input" id="couple-task-input" placeholder="输入甜蜜愿望（如: 一起看日出、去迪士尼...）" onkeypress="if(event.key==='Enter')addCoupleTask()">
-                                <button class="btn btn-primary" onclick="addCoupleTask()" style="padding:0 20px;font-weight:700;">➕ 添加</button>
+                                <button class="btn btn-primary" onclick="addCoupleTask()" style="padding:0 20px;font-weight:700;">添加</button>
                             </div>
                             <div style="margin-bottom:4px;display:flex;justify-content:space-between;font-size:12px;color:var(--text-muted);">
                                 <span>愿望实现进度: <strong>${doneCount} / ${ct.length}</strong></span>
@@ -3282,17 +3404,17 @@
                         <div style="display:flex;flex-direction:column;gap:8px;margin-bottom:18px;">
                             ${ct.map((t,i)=>`
                                 <div class="list-item" onclick="toggleCoupleTask(${i})" style="cursor:pointer;background:var(--bg-card);border:1px solid var(--border);border-radius:var(--radius-sm);padding:12px 16px;transition:var(--transition);">
-                                    <div style="font-size:18px;margin-right:12px;">${t.done ? '💖' : '🤍'}</div>
+                                    <div style="font-size:18px;margin-right:12px;">${t.done ? '' : ''}</div>
                                     <div class="list-content" style="flex:1;${t.done ? 'text-decoration:line-through;opacity:0.6;' : ''}">
                                         <div style="font-weight:600;font-size:14px;color:var(--text);">${escapeHtml(t.title)}</div>
                                         <div style="font-size:11px;color:var(--text-muted);margin-top:2px;">${escapeHtml(t.date || '')}</div>
                                     </div>
                                     <button class="btn btn-ghost btn-sm" onclick="event.stopPropagation();removeCoupleTask(${i})" style="color:var(--danger);padding:4px 8px;">✕</button>
                                 </div>
-                            `).join('') || '<p style="text-align:center;color:var(--text-muted);padding:24px 0;">心愿清单还是空的，快从下方挑选加入吧 ✨</p>'}
+                            `).join('') || '<p style="text-align:center;color:var(--text-muted);padding:24px 0;">心愿清单还是空的，快从下方挑选加入吧 </p>'}
                         </div>
                         <div style="padding:14px;background:var(--bg-elevated);border:1px solid var(--border);border-radius:var(--radius-sm);">
-                            <div style="font-size:12px;font-weight:700;color:var(--text-muted);margin-bottom:8px;">💡 浪漫灵感推荐（点击一键加入）：</div>
+                            <div style="font-size:12px;font-weight:700;color:var(--text-muted);margin-bottom:8px;">浪漫灵感推荐（点击一键加入）：</div>
                             <div style="display:flex;flex-wrap:wrap;gap:6px;">
                                 ${['一起看一场日落','一起做一顿饭','拍一套胶片合影','穿情侣装去游乐园','一起去海边吹晚风','拼完一幅千块拼图','一起去自驾露营','看一次初雪'].map(t=>`
                                     <button type="button" class="btn btn-xs btn-ghost" style="padding:4px 10px;border-radius:999px;background:var(--bg-card);border:1px solid var(--border);font-size:11px;" onclick="quickAddTask('${t}')">+${t}</button>
@@ -3306,27 +3428,27 @@
                     const days = Math.floor((new Date()-first)/(1000*60*60*24));
                     const hrs = Math.floor((new Date()-first)/(1000*60*60))%24;
                     const mins = Math.floor((new Date()-first)/(1000*60))%60;
-                    showFeatureModal('💕 在一起的时光', `<div style="text-align:center;padding:20px"><div style="font-size:24px;color:var(--text-sec);margin-bottom:8px">我们已经在一起</div><div style="display:flex;justify-content:center;align-items:baseline;gap:8px;margin-bottom:24px"><div style="font-size:80px;font-weight:800;background:var(--gradient);-webkit-background-clip:text;-webkit-text-fill-color:transparent;line-height:1">${days}</div><div style="font-size:24px;color:var(--text-sec)">天</div></div><div style="display:flex;justify-content:center;gap:24px"><div><div style="font-size:28px;font-weight:700;color:var(--primary)">${hrs}</div><div style="font-size:12px;color:var(--text-muted)">小时</div></div><div style="font-size:28px;color:var(--border)">:</div><div><div style="font-size:28px;font-weight:700;color:var(--primary)">${mins}</div><div style="font-size:12px;color:var(--text-muted)">分钟</div></div></div><div style="margin-top:24px;font-size:13px;color:var(--text-muted)">📅 ${first.toLocaleDateString('zh-CN')} 开始</div></div>`);
+                    showFeatureModal('在一起的时光', `<div style="text-align:center;padding:20px"><div style="font-size:24px;color:var(--text-sec);margin-bottom:8px">我们已经在一起</div><div style="display:flex;justify-content:center;align-items:baseline;gap:8px;margin-bottom:24px"><div style="font-size:80px;font-weight:800;background:var(--gradient);-webkit-background-clip:text;-webkit-text-fill-color:transparent;line-height:1">${days}</div><div style="font-size:24px;color:var(--text-sec)">天</div></div><div style="display:flex;justify-content:center;gap:24px"><div><div style="font-size:28px;font-weight:700;color:var(--primary)">${hrs}</div><div style="font-size:12px;color:var(--text-muted)">小时</div></div><div style="font-size:28px;color:var(--border)">:</div><div><div style="font-size:28px;font-weight:700;color:var(--primary)">${mins}</div><div style="font-size:12px;color:var(--text-muted)">分钟</div></div></div><div style="margin-top:24px;font-size:13px;color:var(--text-muted)">${first.toLocaleDateString('zh-CN')} 开始</div></div>`);
                     break;
 
                 // ========== 新功能模块 ==========
                 case 'cities':
-                    showFeatureModal('🏙️ 城市排行', '<div id="modal-body-cities">加载中...</div>');
+                    showFeatureModal('城市排行', '<div id="modal-body-cities">加载中...</div>');
                     CityModule.load(function() { CityModule.render(); });
                     break;
 
                 case 'food-rank':
-                    showFeatureModal('🏆 城市美食榜', '<div id="modal-body-food-rank"></div>');
+                    showFeatureModal('城市美食榜', '<div id="modal-body-food-rank"></div>');
                     FoodRankModule.render();
                     break;
 
                 case 'export':
-                    showFeatureModal('📦 数据导出', '<div id="modal-body-export"></div>');
+                    showFeatureModal('数据导出', '<div id="modal-body-export"></div>');
                     ExportModule.render();
                     break;
 
                 case 'ai-story':
-                    showFeatureModal('✨ AI 旅行故事', '<div id="modal-body-ai"></div>');
+                    showFeatureModal('AI 旅行故事', '<div id="modal-body-ai"></div>');
                     AIModule.render();
                     break;
 
@@ -3335,12 +3457,12 @@
                     break;
 
                 case 'expense':
-                    showFeatureModal('💰 费用追踪', '<div id="modal-body-expenses">加载中...</div>');
+                    showFeatureModal('费用追踪', '<div id="modal-body-expenses">加载中...</div>');
                     ExpenseModule.load(function() { ExpenseModule.render(); });
                     break;
 
                 case 'exercise':
-                    showFeatureModal('🏃 运动追踪', '<div id="modal-body-exercise"></div>');
+                    showFeatureModal('运动追踪', '<div id="modal-body-exercise"></div>');
                     ExerciseModule.render();
                     break;
 
@@ -3348,7 +3470,7 @@
                     if (window.GlobeConquest) {
                         GlobeConquest.open();
                     } else {
-                        showFeatureModal('🌍 3D 地球', '<div id="modal-body-globe"></div>');
+                        showFeatureModal('3D 地球', '<div id="modal-body-globe"></div>');
                         GlobeModule.render();
                     }
                     break;
@@ -3382,6 +3504,7 @@
         function showFeatureModal(title, content) {
             document.getElementById('feature-modal-title').textContent = title;
             document.getElementById('feature-modal-body').innerHTML = content;
+            if (window.AppIcons) AppIcons.renderAll(document.getElementById('feature-modal-body'));
             openModal('feature');
         }
 
@@ -3399,6 +3522,31 @@
             const located = window._mapHighScoreOnly
                 ? allLocated.filter(r => (r.rating || 0) >= 4)
                 : allLocated;
+            const isEn = currentLang === 'en';
+            const highScore = window._mapHighScoreOnly;
+            const count = new Set(located.map(record => `${Number(record.latitude)},${Number(record.longitude)}`)).size;
+            const noHighScores = highScore && allLocated.length > 0 && count === 0;
+            const collapsed = document.getElementById('main-map-section').classList.contains('collapsed');
+            const scoreButton = document.getElementById('btn-map-highscore');
+            const fullscreenButton = document.getElementById('btn-map-fullscreen');
+            scoreButton.classList.toggle('active', highScore);
+            scoreButton.setAttribute('aria-pressed', String(highScore));
+            document.getElementById('map-highscore-text').textContent = isEn ? 'Rated 4+' : '只看高分';
+            document.getElementById('map-heading').textContent = isEn ? 'Footprint map' : '足迹地图';
+            document.getElementById('map-summary').textContent = isEn
+                ? `${count} ${count === 1 ? 'place' : 'places'}${highScore ? ' · Rated 4+' : ''}`
+                : `${count} 个地点${highScore ? ' · 仅高分' : ''}`;
+            fullscreenButton.textContent = isEn ? 'Fullscreen' : '全屏';
+            fullscreenButton.hidden = !count || !document.fullscreenEnabled;
+            document.getElementById('map-empty-message').textContent = noHighScores
+                ? (isEn ? 'No mapped places with a rating of 4 or higher.' : '当前分类没有评分达到 4 分的地点。')
+                : (isEn ? 'Choose a location when adding a footprint to show it here.' : '添加足迹时选择地点，就能在地图上看到它。');
+            document.getElementById('btn-map-empty-action').textContent = noHighScores
+                ? (isEn ? 'Clear rating filter' : '清除高分筛选')
+                : (isEn ? 'Add a record' : '添加记录');
+            setMapCollapsed(collapsed, false);
+            if (collapsed) return;
+
             if (!located.length) {
                 el.style.display = 'none';
                 if (emptyEl) emptyEl.style.display = 'flex';
@@ -3524,27 +3672,18 @@
                 located.forEach((r, i) => {
                     const isCouple = !!(r.is_couple || r.mode === 'love');
                     const isHighScore = (r.rating || 0) >= 4;
-                    let pinBg = 'background:linear-gradient(135deg,#3B82F6,#06B6D4)';
-                    let emoji = '✈️';
-                    if (isCouple) {
-                        pinBg = 'background:linear-gradient(135deg,#EC4899,#8B5CF6)';
-                        emoji = '💕';
-                    } else if (r.mode === 'food') {
-                        pinBg = 'background:linear-gradient(135deg,#F59E0B,#EF4444)';
-                        emoji = '🍜';
-                    }
-                    if (isHighScore) {
-                        // 高分店（⭐≥4）专属鎏金标记
-                        pinBg = 'background:linear-gradient(135deg,#FDE047,#F59E0B)';
-                        emoji = '⭐';
-                    }
+                    let pinColor = 'var(--teal)';
+                    if (isCouple) pinColor = 'var(--rose)';
+                    else if (r.mode === 'food') pinColor = 'var(--primary)';
+                    const pinLabel = isHighScore ? '★' : String(i + 1);
+                    if (isHighScore) pinColor = 'var(--gold)';
 
                     const customIcon = L.divIcon({
                         className: 'custom-pin-wrap',
-                        html: `<div style="${pinBg};color:white;border:2px solid white;border-radius:50% 50% 50% 0;transform:rotate(-45deg);width:36px;height:36px;display:flex;align-items:center;justify-content:center;box-shadow:0 4px 14px rgba(0,0,0,.35);cursor:pointer"><span style="transform:rotate(45deg);font-size:16px;line-height:1">${emoji}</span></div>`,
-                        iconSize: [36, 36],
-                        iconAnchor: [18, 36],
-                        popupAnchor: [0, -34]
+                        html: `<div style="background:${pinColor};color:#fff;border:2px solid var(--bg-card);border-radius:50% 50% 50% 0;transform:rotate(-45deg);width:30px;height:30px;display:flex;align-items:center;justify-content:center;box-shadow:0 3px 10px rgba(0,0,0,.25);cursor:pointer"><span style="transform:rotate(45deg);font-size:12px;font-weight:700;line-height:1;font-family:var(--font-numeric)">${pinLabel}</span></div>`,
+                        iconSize: [30, 30],
+                        iconAnchor: [15, 30],
+                        popupAnchor: [0, -28]
                     });
 
                     const marker = L.marker([r.latitude, r.longitude], { icon: customIcon });
@@ -3671,26 +3810,17 @@
                 located.forEach((r, i) => {
                     const isCouple = !!(r.is_couple || r.mode === 'love');
                     const isHighScore = (r.rating || 0) >= 4;
-                    let pinBg = 'background:linear-gradient(135deg,#3B82F6,#06B6D4)';
-                    let emoji = '✈️';
-                    if (isCouple) {
-                        pinBg = 'background:linear-gradient(135deg,#EC4899,#8B5CF6)';
-                        emoji = '💕';
-                    } else if (r.mode === 'food') {
-                        pinBg = 'background:linear-gradient(135deg,#F59E0B,#EF4444)';
-                        emoji = '🍜';
-                    }
-                    if (isHighScore) {
-                        // 高分店（⭐≥4）专属鎏金标记
-                        pinBg = 'background:linear-gradient(135deg,#FDE047,#F59E0B)';
-                        emoji = '⭐';
-                    }
+                    let pinColor = 'var(--teal)';
+                    if (isCouple) pinColor = 'var(--rose)';
+                    else if (r.mode === 'food') pinColor = 'var(--primary)';
+                    const pinLabel = isHighScore ? '★' : String(i + 1);
+                    if (isHighScore) pinColor = 'var(--gold)';
 
                     const customIcon = L.divIcon({
                         className: 'custom-pin-wrap',
-                        html: `<div style="${pinBg};color:white;border:2px solid white;border-radius:50% 50% 50% 0;transform:rotate(-45deg);width:32px;height:32px;display:flex;align-items:center;justify-content:center;box-shadow:0 4px 14px rgba(0,0,0,.35)"><span style="transform:rotate(45deg);font-size:14px;line-height:1">${emoji}</span></div>`,
-                        iconSize: [32, 32],
-                        iconAnchor: [16, 32]
+                        html: `<div style="background:${pinColor};color:#fff;border:2px solid var(--bg-card);border-radius:50% 50% 50% 0;transform:rotate(-45deg);width:28px;height:28px;display:flex;align-items:center;justify-content:center;box-shadow:0 3px 10px rgba(0,0,0,.25)"><span style="transform:rotate(45deg);font-size:11px;font-weight:700;line-height:1;font-family:var(--font-numeric)">${pinLabel}</span></div>`,
+                        iconSize: [28, 28],
+                        iconAnchor: [14, 28]
                     });
 
                     const marker = L.marker([r.latitude, r.longitude], { icon: customIcon });
@@ -3721,7 +3851,7 @@
         function openEditModal(id) {
             const record = state.records.find(r => r.id === id);
             if (!record) return;
-            
+
             // 填充编辑表单
             document.getElementById('input-title').value = record.title;
             document.getElementById('input-desc').value = record.description || '';
@@ -3731,12 +3861,12 @@
             if (record.price) document.getElementById('input-price').value = record.price;
             window._lat = record.latitude ?? null;
             window._lng = record.longitude ?? null;
-            
+
             // 设置图片
             state.images = [...(record.images || [])];
             state.imageMeta = [...(record.metadata?.images || [])];
             renderPreview();
-            
+
             // 设置类型与情侣标记
             selectRecordType(record.mode === 'food' ? 'food' : 'travel');
             if (document.getElementById('input-is-couple')) {
@@ -3744,7 +3874,7 @@
             }
             const tagEl = document.getElementById('group-couple-tag');
             if (tagEl) tagEl.style.display = state.coupleMode ? 'block' : 'none';
-            
+
             // 标记为编辑状态
             state.editingId = id;
 
@@ -3752,17 +3882,27 @@
             openModal('add');
         }
 
-        function toggleMapFold() {
+        function setMapCollapsed(collapsed, refresh = true) {
             const mapSection = document.getElementById('main-map-section');
+            const changed = mapSection.classList.contains('collapsed') !== collapsed;
+            mapSection.classList.toggle('collapsed', collapsed);
+            document.getElementById('map-panel').hidden = collapsed;
+            document.getElementById('btn-toggle-map-fold').setAttribute('aria-expanded', String(!collapsed));
+            document.getElementById('map-fold-text').textContent = currentLang === 'en'
+                ? (collapsed ? 'Expand map' : 'Collapse map')
+                : (collapsed ? '展开地图' : '收起地图');
             const icon = document.getElementById('map-fold-icon');
-            const text = document.getElementById('map-fold-text');
-            if (!mapSection) return;
-            const isCollapsed = mapSection.classList.toggle('collapsed');
-            if (text) text.textContent = isCollapsed ? '展开地图' : '收起地图';
-            if (icon) icon.innerHTML = AppIcons.get(isCollapsed ? 'chevron-down' : 'chevron-up');
-            setTimeout(() => {
-                if (state.mapInstance?.invalidateSize) state.mapInstance.invalidateSize();
-            }, 420);
+            if (window.AppIcons) icon.innerHTML = AppIcons.get(collapsed ? 'chevron-down' : 'chevron-up');
+            if (changed && !collapsed && refresh) initMainMap();
+        }
+
+        function toggleMapFold() {
+            setMapCollapsed(!document.getElementById('main-map-section').classList.contains('collapsed'));
+        }
+
+        function showMainMap() {
+            setMapCollapsed(false);
+            document.getElementById('main-map-section').scrollIntoView({ behavior: window.AppMotion?.reduced ? 'instant' : 'smooth', block: 'start' });
         }
 
         function toggleMapFullscreen() {
@@ -3775,6 +3915,10 @@
             }
         }
 
+        document.addEventListener('fullscreenchange', () => {
+            requestAnimationFrame(() => window.leafletMapInstance?.invalidateSize());
+        });
+
         // ========== Feature Helpers ==========
         async function confirmDelete(cb, name) {
             const ok = (window.AppDialog) ? await AppDialog.confirm({
@@ -3786,37 +3930,37 @@
             }) : confirm(`确定删除${name}吗？`);
             if (ok) { cb(); toast('已删除'); }
         }
-        function addPlan() { const input=document.getElementById('plan-input'); const t=input.value.trim(); if(!t){toast('请输入行程');return;} const plans=JSON.parse(localStorage.getItem('travel_plans')||'[]'); plans.push({title:t,date:new Date().toLocaleDateString()}); localStorage.setItem('travel_plans',JSON.stringify(plans)); syncFeatureToCloud('travel_plans', plans); input.value=''; handleFeature('plan'); toast('✅ 已添加'); }
+        function addPlan() { const input=document.getElementById('plan-input'); const t=input.value.trim(); if(!t){toast('请输入行程');return;} const plans=JSON.parse(localStorage.getItem('travel_plans')||'[]'); plans.push({title:t,date:new Date().toLocaleDateString()}); localStorage.setItem('travel_plans',JSON.stringify(plans)); syncFeatureToCloud('travel_plans', plans); input.value=''; handleFeature('plan'); toast('已添加'); }
         function removePlan(i) { confirmDelete(()=>{ const p=JSON.parse(localStorage.getItem('travel_plans')||'[]'); p.splice(i,1); localStorage.setItem('travel_plans',JSON.stringify(p)); syncFeatureToCloud('travel_plans', p); handleFeature('plan'); },'行程'); }
-        function addWish() { const input=document.getElementById('wish-input'); const t=input.value.trim(); if(!t){toast('请输入愿望');return;} const w=JSON.parse(localStorage.getItem('wishes')||'[]'); w.push({title:t,done:false,date:new Date().toLocaleDateString()}); localStorage.setItem('wishes',JSON.stringify(w)); syncFeatureToCloud('wishes', w); input.value=''; handleFeature('wishlist'); toast('❤️ 已添加'); }
+        function addWish() { const input=document.getElementById('wish-input'); const t=input.value.trim(); if(!t){toast('请输入愿望');return;} const w=JSON.parse(localStorage.getItem('wishes')||'[]'); w.push({title:t,done:false,date:new Date().toLocaleDateString()}); localStorage.setItem('wishes',JSON.stringify(w)); syncFeatureToCloud('wishes', w); input.value=''; handleFeature('wishlist'); toast('已添加'); }
         function toggleWish(i) { const w=JSON.parse(localStorage.getItem('wishes')||'[]'); w[i].done=!w[i].done; localStorage.setItem('wishes',JSON.stringify(w)); syncFeatureToCloud('wishes', w); handleFeature('wishlist'); }
         function removeWish(i) { confirmDelete(()=>{ const w=JSON.parse(localStorage.getItem('wishes')||'[]'); w.splice(i,1); localStorage.setItem('wishes',JSON.stringify(w)); syncFeatureToCloud('wishes', w); handleFeature('wishlist'); },'愿望'); }
-        function addIngredient() { const input=document.getElementById('ingredient-input'); const n=input.value.trim(); if(!n){toast('请输入食材');return;} const ing=JSON.parse(localStorage.getItem('ingredients')||'[]'); if(ing.includes(n)){toast('已存在');return;} ing.push(n); localStorage.setItem('ingredients',JSON.stringify(ing)); syncFeatureToCloud('ingredients', ing); input.value=''; handleFeature('ingredients'); toast('🥬 已添加'); }
-        function quickAddIngredient(n) { const ing=JSON.parse(localStorage.getItem('ingredients')||'[]'); if(ing.includes(n)){toast('已存在');return;} ing.push(n); localStorage.setItem('ingredients',JSON.stringify(ing)); syncFeatureToCloud('ingredients', ing); handleFeature('ingredients'); toast('🥬 已添加'); }
+        function addIngredient() { const input=document.getElementById('ingredient-input'); const n=input.value.trim(); if(!n){toast('请输入食材');return;} const ing=JSON.parse(localStorage.getItem('ingredients')||'[]'); if(ing.includes(n)){toast('已存在');return;} ing.push(n); localStorage.setItem('ingredients',JSON.stringify(ing)); syncFeatureToCloud('ingredients', ing); input.value=''; handleFeature('ingredients'); toast('已添加'); }
+        function quickAddIngredient(n) { const ing=JSON.parse(localStorage.getItem('ingredients')||'[]'); if(ing.includes(n)){toast('已存在');return;} ing.push(n); localStorage.setItem('ingredients',JSON.stringify(ing)); syncFeatureToCloud('ingredients', ing); handleFeature('ingredients'); toast('已添加'); }
         function removeIngredient(i) { confirmDelete(()=>{ const ing=JSON.parse(localStorage.getItem('ingredients')||'[]'); ing.splice(i,1); localStorage.setItem('ingredients',JSON.stringify(ing)); syncFeatureToCloud('ingredients', ing); handleFeature('ingredients'); },'食材'); }
-        function addAnniversary() { const name=document.getElementById('anniversary-name').value.trim(); const date=document.getElementById('anniversary-date').value; if(!name||!date){toast('请填写完整');return;} const a=JSON.parse(localStorage.getItem('anniversaries')||'[]'); a.push({name,date}); localStorage.setItem('anniversaries',JSON.stringify(a)); syncFeatureToCloud('anniversaries', a); document.getElementById('anniversary-name').value=''; document.getElementById('anniversary-date').value=''; handleFeature('anniversary'); toast('📅 已添加'); }
+        function addAnniversary() { const name=document.getElementById('anniversary-name').value.trim(); const date=document.getElementById('anniversary-date').value; if(!name||!date){toast('请填写完整');return;} const a=JSON.parse(localStorage.getItem('anniversaries')||'[]'); a.push({name,date}); localStorage.setItem('anniversaries',JSON.stringify(a)); syncFeatureToCloud('anniversaries', a); document.getElementById('anniversary-name').value=''; document.getElementById('anniversary-date').value=''; handleFeature('anniversary'); toast('已添加'); }
         function removeAnniversary(i) { confirmDelete(()=>{ const a=JSON.parse(localStorage.getItem('anniversaries')||'[]'); a.splice(i,1); localStorage.setItem('anniversaries',JSON.stringify(a)); syncFeatureToCloud('anniversaries', a); handleFeature('anniversary'); },'纪念日'); }
-        function addLoveNote() { const input=document.getElementById('love-note-input'); const c=input.value.trim(); if(!c){toast('请输入内容');return;} const n=JSON.parse(localStorage.getItem('love_notes')||'[]'); n.unshift({content:c,date:new Date().toLocaleString()}); localStorage.setItem('love_notes',JSON.stringify(n)); syncFeatureToCloud('love_notes', n); input.value=''; handleFeature('notes'); toast('💌 已保存'); }
+        function addLoveNote() { const input=document.getElementById('love-note-input'); const c=input.value.trim(); if(!c){toast('请输入内容');return;} const n=JSON.parse(localStorage.getItem('love_notes')||'[]'); n.unshift({content:c,date:new Date().toLocaleString()}); localStorage.setItem('love_notes',JSON.stringify(n)); syncFeatureToCloud('love_notes', n); input.value=''; handleFeature('notes'); toast('已保存'); }
         function removeLoveNote(i) { confirmDelete(()=>{ const n=JSON.parse(localStorage.getItem('love_notes')||'[]'); n.splice(i,1); localStorage.setItem('love_notes',JSON.stringify(n)); syncFeatureToCloud('love_notes', n); handleFeature('notes'); },'笔记'); }
-        function addDatePlan() { const title=document.getElementById('date-plan-title').value.trim(); const date=document.getElementById('date-plan-date').value; const loc=document.getElementById('date-plan-location').value.trim(); const desc=document.getElementById('date-plan-desc').value.trim(); if(!title){toast('请输入主题');return;} const p=JSON.parse(localStorage.getItem('date_plans')||'[]'); p.unshift({title,date,location:loc,desc}); localStorage.setItem('date_plans',JSON.stringify(p)); syncFeatureToCloud('date_plans', p); document.getElementById('date-plan-title').value=''; document.getElementById('date-plan-date').value=''; document.getElementById('date-plan-location').value=''; document.getElementById('date-plan-desc').value=''; handleFeature('date'); toast('💑 已添加'); }
+        function addDatePlan() { const title=document.getElementById('date-plan-title').value.trim(); const date=document.getElementById('date-plan-date').value; const loc=document.getElementById('date-plan-location').value.trim(); const desc=document.getElementById('date-plan-desc').value.trim(); if(!title){toast('请输入主题');return;} const p=JSON.parse(localStorage.getItem('date_plans')||'[]'); p.unshift({title,date,location:loc,desc}); localStorage.setItem('date_plans',JSON.stringify(p)); syncFeatureToCloud('date_plans', p); document.getElementById('date-plan-title').value=''; document.getElementById('date-plan-date').value=''; document.getElementById('date-plan-location').value=''; document.getElementById('date-plan-desc').value=''; handleFeature('date'); toast('已添加'); }
         function removeDatePlan(i) { confirmDelete(()=>{ const p=JSON.parse(localStorage.getItem('date_plans')||'[]'); p.splice(i,1); localStorage.setItem('date_plans',JSON.stringify(p)); syncFeatureToCloud('date_plans', p); handleFeature('date'); },'计划'); }
-        function addCoupleTask() { const input=document.getElementById('couple-task-input'); const t=input.value.trim(); if(!t){toast('请输入任务');return;} const ct=JSON.parse(localStorage.getItem('couple_tasks')||'[]'); ct.push({title:t,done:false,date:new Date().toLocaleDateString()}); localStorage.setItem('couple_tasks',JSON.stringify(ct)); syncFeatureToCloud('couple_tasks', ct); input.value=''; handleFeature('tasks'); toast('✅ 已添加'); }
-        function quickAddTask(t) { const ct=JSON.parse(localStorage.getItem('couple_tasks')||'[]'); ct.push({title:t,done:false,date:new Date().toLocaleDateString()}); localStorage.setItem('couple_tasks',JSON.stringify(ct)); syncFeatureToCloud('couple_tasks', ct); handleFeature('tasks'); toast('✅ 已添加'); }
-        function toggleCoupleTask(i) { 
-            const ct = JSON.parse(localStorage.getItem('couple_tasks') || '[]'); 
-            ct[i].done = !ct[i].done; 
-            localStorage.setItem('couple_tasks', JSON.stringify(ct)); 
-            syncFeatureToCloud('couple_tasks', ct); 
+        function addCoupleTask() { const input=document.getElementById('couple-task-input'); const t=input.value.trim(); if(!t){toast('请输入任务');return;} const ct=JSON.parse(localStorage.getItem('couple_tasks')||'[]'); ct.push({title:t,done:false,date:new Date().toLocaleDateString()}); localStorage.setItem('couple_tasks',JSON.stringify(ct)); syncFeatureToCloud('couple_tasks', ct); input.value=''; handleFeature('tasks'); toast('已添加'); }
+        function quickAddTask(t) { const ct=JSON.parse(localStorage.getItem('couple_tasks')||'[]'); ct.push({title:t,done:false,date:new Date().toLocaleDateString()}); localStorage.setItem('couple_tasks',JSON.stringify(ct)); syncFeatureToCloud('couple_tasks', ct); handleFeature('tasks'); toast('已添加'); }
+        function toggleCoupleTask(i) {
+            const ct = JSON.parse(localStorage.getItem('couple_tasks') || '[]');
+            ct[i].done = !ct[i].done;
+            localStorage.setItem('couple_tasks', JSON.stringify(ct));
+            syncFeatureToCloud('couple_tasks', ct);
             if (ct[i].done) {
                 if (typeof confetti === 'function') {
                     confetti({ particleCount: 60, spread: 70, origin: { y: 0.65 }, colors: ['#EC4899', '#F472B6', '#8B5CF6', '#F43F5E', '#FFFFFF'] });
                 }
-                toast('🎉 太棒啦！又达成了一个甜蜜愿望！');
+                toast('太棒啦！又达成了一个甜蜜愿望！');
             }
-            handleFeature('tasks'); 
+            handleFeature('tasks');
         }
         function removeCoupleTask(i) { confirmDelete(()=>{ const ct=JSON.parse(localStorage.getItem('couple_tasks')||'[]'); ct.splice(i,1); localStorage.setItem('couple_tasks',JSON.stringify(ct)); syncFeatureToCloud('couple_tasks', ct); handleFeature('tasks'); },'任务'); }
-        async function queryWeather() { const city=document.getElementById('weather-city').value.trim(); if(!city){toast('请输入城市');return;} const el=document.getElementById('weather-result'); el.innerHTML='<div style="padding:20px">查询中...</div>'; try { const res=await fetch(`https://wttr.in/${encodeURIComponent(city)}?format=j1`); const data=await res.json(); const c=data.current_condition[0]; el.innerHTML=`<div style="margin-bottom:20px"><div style="font-size:64px;margin-bottom:8px">🌤️</div><div style="font-size:36px;font-weight:700;color:var(--primary)">${c.temp_C}°C</div><div style="font-size:14px;color:var(--text-sec)">${c.lang_zh?.[0]?.value||c.weatherDesc?.[0]?.value||''}</div></div><div style="display:grid;grid-template-columns:repeat(2,1fr);gap:12px"><div class="stat-card"><div style="font-size:20px">🌡️</div><div style="font-size:14px;margin-top:4px">体感</div><div style="font-size:16px;font-weight:600">${c.FeelsLikeC}°C</div></div><div class="stat-card"><div style="font-size:20px">💧</div><div style="font-size:14px;margin-top:4px">湿度</div><div style="font-size:16px;font-weight:600">${c.humidity}%</div></div><div class="stat-card"><div style="font-size:20px">💨</div><div style="font-size:14px;margin-top:4px">风速</div><div style="font-size:16px;font-weight:600">${c.windspeedKmph}km/h</div></div><div class="stat-card"><div style="font-size:20px">👁️</div><div style="font-size:14px;margin-top:4px">能见度</div><div style="font-size:16px;font-weight:600">${c.visibility}km</div></div></div>`; } catch(e) { el.innerHTML=`<div style="padding:20px;color:#EF4444">查询失败: ${e.message}</div>`; } }
+        async function queryWeather() { const city=document.getElementById('weather-city').value.trim(); if(!city){toast('请输入城市');return;} const el=document.getElementById('weather-result'); el.innerHTML='<div style="padding:20px">查询中...</div>'; try { const res=await fetch(`https://wttr.in/${encodeURIComponent(city)}?format=j1`); const data=await res.json(); const c=data.current_condition[0]; el.innerHTML=`<div style="margin-bottom:20px"><div style="font-size:64px;margin-bottom:8px"></div><div style="font-size:36px;font-weight:700;color:var(--primary)">${c.temp_C}°C</div><div style="font-size:14px;color:var(--text-sec)">${c.lang_zh?.[0]?.value||c.weatherDesc?.[0]?.value||''}</div></div><div style="display:grid;grid-template-columns:repeat(2,1fr);gap:12px"><div class="stat-card"><div style="font-size:20px"></div><div style="font-size:14px;margin-top:4px">体感</div><div style="font-size:16px;font-weight:600">${c.FeelsLikeC}°C</div></div><div class="stat-card"><div style="font-size:20px"></div><div style="font-size:14px;margin-top:4px">湿度</div><div style="font-size:16px;font-weight:600">${c.humidity}%</div></div><div class="stat-card"><div style="font-size:20px"></div><div style="font-size:14px;margin-top:4px">风速</div><div style="font-size:16px;font-weight:600">${c.windspeedKmph}km/h</div></div><div class="stat-card"><div style="font-size:20px"></div><div style="font-size:14px;margin-top:4px">能见度</div><div style="font-size:16px;font-weight:600">${c.visibility}km</div></div></div>`; } catch(e) { el.innerHTML=`<div style="padding:20px;color:#EF4444">查询失败: ${e.message}</div>`; } }
 
         // ========== Utils ==========
         function generateId() {

@@ -15,6 +15,7 @@ const ShareLinkModule = {
             document.body.appendChild(modal);
         }
         modal.innerHTML = this.renderShell();
+        if (window.AppIcons) AppIcons.renderAll(modal);
         if (window.AppMotion) AppMotion.setDialogState(modal, true, { dismiss: () => this.close() });
         else modal.classList.add('active');
         this.refreshList();
@@ -31,13 +32,13 @@ const ShareLinkModule = {
             <div class="modal" style="max-width: 540px; max-height: 86vh; display:flex; flex-direction:column;">
                 <div class="modal-header">
                     <div class="modal-title" style="display:flex;align-items:center;gap:8px">
-                        <span>🔗</span><span>${t('shareTitle')}</span>
+                        <span data-icon="share"></span><span>${t('shareTitle')}</span>
                     </div>
                     <button class="modal-close" aria-label="关闭" onclick="ShareLinkModule.close()">✕</button>
                 </div>
                 <div class="modal-body" style="padding:16px 20px; overflow-y:auto;">
                     <div style="background:var(--bg-elevated);border-radius:var(--radius-sm);padding:14px 16px;margin-bottom:16px;">
-                        <div style="font-size:13px;font-weight:700;margin-bottom:10px;">✨ ${t('shareCreateNew')}</div>
+                        <div class="field-label" style="margin-bottom:10px;">${t('shareCreateNew')}</div>
                         <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
                             <select id="share-scope" class="form-select" style="width:auto;padding:6px 10px;font-size:12px;">
                                 <option value="all">${t('shareScopeAll')}</option>
@@ -59,13 +60,13 @@ const ShareLinkModule = {
                         <div style="display:flex;gap:8px;margin-top:10px;">
                             <input type="text" id="share-password" class="form-input" style="flex:1;padding:6px 10px;font-size:12px;"
                                 placeholder="${t('sharePasswordPlaceholder')}" maxlength="32">
-                            <button class="btn btn-primary" style="padding:6px 16px;font-size:12px;background:linear-gradient(135deg,#F59E0B,#EF4444);" onclick="ShareLinkModule.create()">
-                                🔗 ${t('shareCreateBtn')}
+                            <button class="btn btn-primary" style="padding:6px 16px;font-size:12px;" onclick="ShareLinkModule.create()">
+                                ${t('shareCreateBtn')}
                             </button>
                         </div>
                     </div>
                     <div id="share-result"></div>
-                    <div style="font-size:13px;font-weight:700;margin:6px 0 10px;">📋 ${t('shareMyLinks')}</div>
+                    <div class="field-label" style="margin:6px 0 10px;">${t('shareMyLinks')}</div>
                     <div id="share-links-list" style="font-size:12px;color:var(--text-muted);">${t('shareLoading')}</div>
                 </div>
             </div>
@@ -92,7 +93,7 @@ const ShareLinkModule = {
             this.refreshList();
         } catch (e) {
             const box = document.getElementById('share-result');
-            if (box) box.innerHTML = `<div style="color:#EF4444;font-size:12px;padding:8px;">❌ ${escapeHtml(e.message || t('shareCreateFailed'))}</div>`;
+            if (box) box.innerHTML = `<div style="color:var(--danger);font-size:12px;padding:8px;">${escapeHtml(e.message || t('shareCreateFailed'))}</div>`;
         }
     },
 
@@ -100,22 +101,23 @@ const ShareLinkModule = {
         const box = document.getElementById('share-result');
         if (!box) return;
         box.innerHTML = `
-            <div style="background:rgba(245,158,11,0.08);border:1px solid rgba(245,158,11,0.35);border-radius:var(--radius-sm);padding:14px 16px;margin-bottom:16px;">
-                <div style="font-size:12px;font-weight:700;color:#F59E0B;margin-bottom:8px;">✅ ${t('shareCreated')}</div>
+            <div style="background:var(--primary-soft);border:1px solid var(--border);border-radius:var(--radius-sm);padding:14px 16px;margin-bottom:16px;">
+                <div style="font-size:12px;font-weight:700;color:var(--primary-strong);margin-bottom:8px;">${t('shareCreated')}</div>
                 <div style="display:flex;gap:10px;align-items:flex-start;">
                     <div id="share-qr-box" style="flex-shrink:0;background:#fff;border-radius:10px;padding:6px;min-width:96px;min-height:96px;display:flex;align-items:center;justify-content:center;">
-                        <span style="color:#94A3B8;font-size:10px;">${t('shareQrLoading')}</span>
+                        <span style="color:var(--text-faint);font-size:10px;">${t('shareQrLoading')}</span>
                     </div>
                     <div style="flex:1;min-width:0;">
-                        <div style="font-size:11px;word-break:break-all;color:var(--text-sec);background:rgba(11,14,20,0.5);border-radius:8px;padding:8px 10px;margin-bottom:8px;">${escapeHtml(url)}</div>
+                        <div style="font-size:11px;word-break:break-all;color:var(--text-sec);background:var(--bg-subtle);border-radius:8px;padding:8px 10px;margin-bottom:8px;">${escapeHtml(url)}</div>
                         <div style="display:flex;gap:8px;">
-                            <button class="btn btn-primary" style="padding:5px 14px;font-size:11px;" onclick="ShareLinkModule.copyUrl('${escapeHtml(url)}')">📋 ${t('shareCopy')}</button>
-                            ${hasPassword ? `<span style="font-size:10px;color:var(--text-muted);align-self:center;">🔒 ${t('sharePwNote')}</span>` : ''}
+                            <button class="btn btn-primary" style="padding:5px 14px;font-size:11px;" onclick="ShareLinkModule.copyUrl('${escapeHtml(url)}')">${t('shareCopy')}</button>
+                            ${hasPassword ? `<span style="font-size:10px;color:var(--text-muted);align-self:center;">${t('sharePwNote')}</span>` : ''}
                         </div>
                     </div>
                 </div>
             </div>
         `;
+        if (window.AppIcons) AppIcons.renderAll(box);
         this.renderQr(url);
     },
 
@@ -148,7 +150,7 @@ const ShareLinkModule = {
             box.querySelector('svg')?.setAttribute('width', '84');
             box.querySelector('svg')?.setAttribute('height', '84');
         } catch (e) {
-            box.innerHTML = `<span style="color:#94A3B8;font-size:10px;padding:8px;text-align:center;">${t('shareQrOffline')}</span>`;
+            box.innerHTML = `<span style="color:var(--text-faint);font-size:10px;padding:8px;text-align:center;">${t('shareQrOffline')}</span>`;
         }
     },
 
@@ -168,20 +170,20 @@ const ShareLinkModule = {
                 const created = (l.created_at || '').slice(0, 10);
                 const expires = l.expires_at ? `${t('shareUntil')} ${(l.expires_at || '').slice(0, 10)}` : t('shareExpiryForever');
                 return `
-                    <div style="display:flex;align-items:center;gap:8px;padding:9px 10px;margin-bottom:8px;border-radius:10px;background:var(--bg-elevated);border:1px solid rgba(148,163,184,0.12);">
+                    <div style="display:flex;align-items:center;gap:8px;padding:9px 10px;margin-bottom:8px;border-radius:10px;background:var(--bg-elevated);border:1px solid var(--border);">
                         <div style="flex:1;min-width:0;">
                             <div style="font-size:12px;font-weight:600;">
-                                ${escapeHtml(scopeName[l.mode_filter] || l.mode_filter)}${l.high_score_only ? ' · ⭐≥4' : ''}${l.has_password ? ' · 🔒' : ''}
+                                ${escapeHtml(scopeName[l.mode_filter] || l.mode_filter)}${l.high_score_only ? ' · 4分以上' : ''}${l.has_password ? ' · 需密码' : ''}
                             </div>
                             <div style="font-size:10px;color:var(--text-muted);">${created} · ${escapeHtml(expires)}</div>
                         </div>
-                        <button class="btn btn-ghost" style="padding:3px 10px;font-size:11px;" onclick="ShareLinkModule.copyUrl('${escapeHtml(url)}')">📋</button>
-                        <button class="btn btn-ghost" style="padding:3px 10px;font-size:11px;color:#EF4444;" onclick="ShareLinkModule.revoke('${escapeHtml(l.token)}')">${t('shareRevoke')}</button>
+                        <button class="btn btn-ghost" style="padding:3px 10px;font-size:11px;" aria-label="${t('shareCopy')}" onclick="ShareLinkModule.copyUrl('${escapeHtml(url)}')">${t('shareCopy')}</button>
+                        <button class="btn btn-ghost" style="padding:3px 10px;font-size:11px;color:var(--danger);" onclick="ShareLinkModule.revoke('${escapeHtml(l.token)}')">${t('shareRevoke')}</button>
                     </div>
                 `;
             }).join('');
         } catch (e) {
-            listEl.innerHTML = `<div style="color:#EF4444;font-size:12px;">❌ ${escapeHtml(e.message || '')}</div>`;
+            listEl.innerHTML = `<div style="color:var(--danger);font-size:12px;">${escapeHtml(e.message || '')}</div>`;
         }
     },
 
@@ -191,7 +193,7 @@ const ShareLinkModule = {
             toast(t('shareRevoked'));
             this.refreshList();
         } catch (e) {
-            toast(`❌ ${e.message}`);
+            toast(e.message);
         }
     }
 };

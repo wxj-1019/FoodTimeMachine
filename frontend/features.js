@@ -431,7 +431,7 @@ var CityModule = {
         if (totalCities === 0) {
             container.innerHTML = '' +
                 '<div style="text-align:center;padding:40px 0">' +
-                '  <div style="font-size:48px;margin-bottom:12px">🏙️</div>' +
+                '  <div style="font-size:28px;margin-bottom:12px;color:var(--primary)"><span data-icon="building-2"></span></div>' +
                 '  <div style="font-size:16px;font-weight:600;margin-bottom:8px">暂无城市数据</div>' +
                 '  <div style="font-size:13px;color:var(--text-muted);line-height:1.6">' +
                 '    添加足迹记录时填写「地点」字段（如"浙江杭州 · 西湖"），<br>系统将自动提取城市并生成排行榜。' +
@@ -442,7 +442,7 @@ var CityModule = {
 
         container.innerHTML = '' +
             '<div style="text-align:center;padding:20px 0">' +
-            '  <div style="font-size:48px;margin-bottom:8px">🏙️</div>' +
+            '  <div style="font-size:28px;margin-bottom:8px;color:var(--primary)"><span data-icon="building-2"></span></div>' +
             '  <div style="font-size:42px;font-weight:800;background:var(--gradient);-webkit-background-clip:text;-webkit-text-fill-color:transparent">' + totalCities + '</div>' +
             '  <div style="font-size:14px;color:var(--text-muted)">已点亮城市</div>' +
             '</div>' +
@@ -535,7 +535,7 @@ var ExportModule = {
 
         container.innerHTML = '' +
             '<div style="text-align:center;padding:20px 0">' +
-            '  <div style="font-size:48px;margin-bottom:8px">📦</div>' +
+            '  <div style="font-size:28px;margin-bottom:8px;color:var(--primary)"><span data-icon="package"></span></div>' +
             '  <div style="font-size:18px;font-weight:600">导出你的旅行数据</div>' +
             '  <div style="font-size:13px;color:var(--text-muted);margin-top:8px">支持多种格式，随时随地备份</div>' +
             '</div>' +
@@ -635,7 +635,7 @@ var AIModule = {
 
         container.innerHTML = '' +
             '<div style="text-align:center;padding:20px 0">' +
-            '  <div style="font-size:48px;margin-bottom:8px">✨</div>' +
+            '  <div style="font-size:28px;margin-bottom:8px;color:var(--primary)"><span data-icon="sparkles"></span></div>' +
             '  <div style="font-size:18px;font-weight:600">AI 旅行故事</div>' +
             '  <div style="font-size:13px;color:var(--text-muted);margin-top:8px">基于你的记录，生成旅行故事</div>' +
             '</div>' +
