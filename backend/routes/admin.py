@@ -79,7 +79,6 @@ def admin_overview():
             'db_type': db_type,
             'store_class': store_name,
             'storage_provider': storage_provider,
-            'couple_mode': bool(config.get('coupleMode')),
             'map_provider': config.get('mapProvider', 'amap'),
             'upload_files': upload_file_count,
             'upload_size_mb': round(upload_total_bytes / (1024 * 1024), 2)
@@ -316,6 +315,8 @@ def admin_backup_full():
 
     records = store.list(owner_id=user_id)
     features = store.get_user_features(user_id) if user_id and hasattr(store, 'get_user_features') else {}
+    expenses = store.list_expenses(owner_id=user_id) if user_id and hasattr(store, 'list_expenses') else []
+    share_links = store.list_share_links(user_id) if user_id and hasattr(store, 'list_share_links') else []
 
     # 提取所有关联的本地图片文件名
     media_filenames = set()
@@ -341,9 +342,13 @@ def admin_backup_full():
             'user': user['username'] if user else 'anonymous',
             'record_count': len(records),
             'features_count': len(features),
+            'expense_count': len(expenses),
+            'share_link_count': len(share_links),
         }
         zf.writestr('records.json', json.dumps(records, ensure_ascii=False, indent=2))
         zf.writestr('features.json', json.dumps(features, ensure_ascii=False, indent=2))
+        zf.writestr('expenses.json', json.dumps(expenses, ensure_ascii=False, indent=2))
+        zf.writestr('share_links.json', json.dumps(share_links, ensure_ascii=False, indent=2))
 
         for fn in media_filenames:
             clean_fn = os.path.basename(fn)
@@ -393,6 +398,8 @@ def admin_restore_full():
             features_data = {}
             if 'features.json' in namelist:
                 features_data = json.loads(zf.read('features.json').decode('utf-8'))
+            expenses_data = json.loads(zf.read('expenses.json').decode('utf-8')) if 'expenses.json' in namelist else []
+            share_links_data = json.loads(zf.read('share_links.json').decode('utf-8')) if 'share_links.json' in namelist else []
 
             # 恢复媒体实体文件
             media_restored = 0
@@ -408,25 +415,59 @@ def admin_restore_full():
                             store.register_media_asset(clean_name, user_id)
                         media_restored += 1
 
-            # 导入记录
+            # 导入记录（冲突的记录跳过并如实上报，不静默计为成功）
             records_count = 0
+            skipped_records = []
             for r in records_data:
-                if isinstance(r, dict) and r.get('id'):
-                    if store.get(r['id'], user_id):
-                        store.update(r['id'], r, user_id)
-                    else:
-                        store.create(r, user_id)
-                    records_count += 1
+                if not isinstance(r, dict) or not r.get('id'):
+                    continue
+                result = store.update(r['id'], r, user_id) if store.get(r['id'], user_id) else store.create(r, user_id)
+                if result and result.get('_conflict'):
+                    skipped_records.append(r['id'])
+                    continue
+                records_count += 1
 
             # 导入扩展特性数据
             if hasattr(store, 'save_user_feature') and user_id:
                 for k, v in features_data.items():
                     store.save_user_feature(user_id, k, v)
 
+            # 导入费用（按 ID 去重，已存在的跳过）
+            expenses_restored = 0
+            if user_id and hasattr(store, 'list_expenses'):
+                existing_expenses = {e.get('id') for e in store.list_expenses(owner_id=user_id)}
+                for e in expenses_data:
+                    if not isinstance(e, dict) or not e.get('id') or e['id'] in existing_expenses:
+                        continue
+                    item = {key: e.get(key) for key in
+                            ('record_id', 'mode', 'category', 'amount', 'currency', 'description', 'date')}
+                    item['id'] = e['id']
+                    store.create_expense(item, user_id)
+                    expenses_restored += 1
+
+            # 导入分享链接（保留令牌与密码哈希，已存在的跳过）
+            share_links_restored = 0
+            if user_id and hasattr(store, 'create_share_link'):
+                for link in share_links_data:
+                    token = link.get('token') if isinstance(link, dict) else None
+                    if not token or store.get_share_link(token):
+                        continue
+                    store.create_share_link(
+                        user_id, token,
+                        mode_filter=link.get('mode_filter') or 'all',
+                        high_score_only=bool(link.get('high_score_only')),
+                        password_hash=link.get('password_hash'),
+                        expires_at=link.get('expires_at'),
+                    )
+                    share_links_restored += 1
+
         return jsonify({
             'success': True,
             'message': '全量数据与媒体资源恢复完成',
             'records_restored': records_count,
+            'skipped_records': skipped_records,
+            'expenses_restored': expenses_restored,
+            'share_links_restored': share_links_restored,
             'media_restored': media_restored
         })
     except Exception as e:

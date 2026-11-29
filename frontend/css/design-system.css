@@ -40,7 +40,7 @@
     --bg-subtle: #EFEDE6;
     --text: #24251F;
     --text-sec: #66675E;
-    --text-muted: #77786E;
+    --text-muted: #6B6C62;
     --text-faint: #96978D;
     --border: rgba(53, 50, 39, .10);
     --border-hover: rgba(53, 50, 39, .20);
@@ -147,7 +147,7 @@ img { max-width: 100%; }
 .sr-only { position: absolute !important; width: 1px !important; height: 1px !important; padding: 0 !important; margin: -1px !important; overflow: hidden !important; clip: rect(0,0,0,0) !important; white-space: nowrap !important; border: 0 !important; }
 
 .display-title { font-family: var(--font-display); font-weight: 500; letter-spacing: -.045em; line-height: 1.08; }
-.eyebrow { display: inline-flex; align-items: center; gap: 8px; color: var(--primary); font-size: 11px; font-weight: 700; letter-spacing: .16em; text-transform: uppercase; }
+.eyebrow { display: inline-flex; align-items: center; gap: 8px; color: var(--primary-strong); font-size: 12px; font-weight: 700; letter-spacing: .16em; text-transform: uppercase; }
 .eyebrow::before { content: ""; width: 18px; height: 1px; background: currentColor; }
 .muted { color: var(--text-muted); }
 .mono, .quick-stat-num, .stat-number { font-family: var(--font-numeric); font-variant-numeric: tabular-nums; }
@@ -261,8 +261,9 @@ img { max-width: 100%; }
 
 @media (max-width: 640px) {
     .modal-overlay { align-items: flex-end !important; padding: 12px 8px max(8px, env(safe-area-inset-bottom)) !important; }
-    .modal { width: 100% !important; max-width: none !important; max-height: min(92dvh, 860px) !important; border-radius: 28px 28px 22px 22px !important; overflow: hidden; }
-    .modal-body { overflow-y: auto; overscroll-behavior: contain; }
+    /* 纵向 flex 让 .modal-body 成为真正可滚动的区域；否则高于限高的内容会被 overflow: hidden 直接裁掉 */
+    .modal { display: flex; flex-direction: column; width: 100% !important; max-width: none !important; max-height: min(92dvh, 860px) !important; border-radius: 28px 28px 22px 22px !important; overflow: hidden; }
+    .modal-body { flex: 1 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
     .toast { top: auto !important; bottom: max(24px, env(safe-area-inset-bottom)) !important; left: 50%; width: max-content; min-height: 44px; max-width: calc(100vw - 32px); transform: translateX(-50%) translateY(80px); }
     .toast.show { transform: translateX(-50%) translateY(0); }
 }

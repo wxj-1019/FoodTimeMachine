@@ -1,6 +1,7 @@
 """
 足迹 - 费用追踪 API 蓝图
 """
+import re
 import uuid
 from datetime import datetime
 from flask import Blueprint, request, jsonify, g
@@ -34,13 +35,27 @@ def get_expenses():
 @login_required
 def create_expense():
     """创建费用记录"""
-    data = request.get_json()
-    if not data or not data.get('amount'):
+    data = request.get_json(silent=True) or {}
+    if not data.get('amount'):
         return jsonify({'error': '缺少金额'}), 400
-    
+
+    store = get_record_store()
+    owner_id = g.current_user['user_id']
+
+    # 离线同步重试：接受合法的客户端 ID，重复提交返回已有记录（幂等）。
+    client_id = str(data.get('id') or '').strip()
+    expense_id = client_id if re.fullmatch(r'[A-Za-z0-9_-]{8,64}', client_id) else uuid.uuid4().hex
+    existing = next((e for e in store.list_expenses(owner_id=owner_id) if e.get('id') == expense_id), None)
+    if existing:
+        return jsonify(existing), 200
+
+    record_id = data.get('record_id')
+    if record_id and not store.get(record_id, owner_id):
+        return jsonify({'error': '关联记录不存在或无权访问'}), 400
+
     expense = {
-        'id': uuid.uuid4().hex,
-        'record_id': data.get('record_id'),
+        'id': expense_id,
+        'record_id': record_id,
         'mode': data.get('mode', 'travel'),
         'category': data.get('category', '其他'),
         'amount': parse_float(data.get('amount')) or 0,
@@ -48,9 +63,7 @@ def create_expense():
         'description': data.get('description', ''),
         'date': data.get('date') or datetime.now().strftime('%Y-%m-%d'),
     }
-    
-    store = get_record_store()
-    created = store.create_expense(expense, g.current_user['user_id'])
+    created = store.create_expense(expense, owner_id)
     return jsonify(created), 201
 
 

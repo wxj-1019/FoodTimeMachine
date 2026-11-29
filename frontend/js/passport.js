@@ -4,6 +4,12 @@
  */
 
 const PassportModule = {
+    esc(value) {
+        return String(value == null ? '' : value).replace(/[&<>"']/g, char => ({
+            '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
+        }[char]));
+    },
+
     // 经典城市三字码映射表
     cityCodes: {
         '北京': 'BJS', '上海': 'SHA', '广州': 'CAN', '深圳': 'SZX', '杭州': 'HGH',
@@ -128,13 +134,13 @@ const PassportModule = {
                                         IMMIGRATION · 入境
                                     </div>
                                     <div style="font-size: 26px; font-weight: 900; font-family: monospace; letter-spacing: 2px; color: ${idx % 3 === 0 ? '#B91C1C' : (idx % 3 === 1 ? '#1D4ED8' : '#047857')}; margin: 2px 0;">
-                                        ${s.code}
+                                        ${PassportModule.esc(s.code)}
                                     </div>
                                     <div style="font-size: 13px; font-weight: 800; color: #1E293B;">
-                                        ${s.city}
+                                        ${PassportModule.esc(s.city)}
                                     </div>
                                     <div style="font-size: 10px; font-family: monospace; color: #64748B; margin-top: 4px;">
-                                        📅 ${s.firstDate}
+                                        📅 ${PassportModule.esc(s.firstDate)}
                                     </div>
                                     <div style="font-size: 9px; font-family: monospace; color: #94A3B8; margin-top: 2px;">
                                         ${s.lat}°N, ${s.lng}°E

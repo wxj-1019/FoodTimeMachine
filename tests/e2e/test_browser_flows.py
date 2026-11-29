@@ -1,9 +1,15 @@
+import base64
+import http.server
 import os
+import shutil
 import socket
 import threading
 import time
 import json
 import re
+import urllib.error
+import urllib.parse
+import urllib.request
 import pytest
 
 pytest.importorskip("playwright")
@@ -251,9 +257,10 @@ def test_home_motion_and_dialog_close(live_server, browser, width, reduced_motio
 
         if reduced_motion == "reduce":
             page.locator('.feature-pill-btn[data-feature="food-wheel"]').click()
+            idle = page.locator("#wheel-result-name").inner_text()
             page.locator("#btn-spin-wheel").click()
             assert page.locator("#btn-spin-wheel").is_enabled()
-            assert page.locator("#wheel-result-name").inner_text() != "准备就绪"
+            assert page.locator("#wheel-result-name").inner_text() != idle
 
 
 @pytest.mark.parametrize("width", [320, 390, 1440])
@@ -354,14 +361,85 @@ def test_tools_and_wheel_have_no_template_accents(live_server, browser):
         page.wait_for_selector("#modal-food-wheel.active")
         assert page.locator("#modal-food-wheel .modal-title svg").count() == 1
         assert page.locator("#btn-spin-wheel").evaluate("el => getComputedStyle(el).backgroundImage") == "none"
+        # Editorial two-column layout: the result is the hero; nothing is dashed, gradient-painted or set below 12px.
+        assert page.locator("#modal-food-wheel .fw-body").evaluate("el => getComputedStyle(el).display") == "grid"
+        accents = page.evaluate("""() => [...document.querySelectorAll('#modal-food-wheel *')]
+            .filter(el => getComputedStyle(el).borderTopStyle === 'dashed' || getComputedStyle(el).backgroundImage !== 'none').length""")
+        assert accents == 0
+        smallest = page.evaluate("""() => Math.min(...[...document.querySelectorAll('#modal-food-wheel *')]
+            .filter(el => el.childElementCount === 0 && el.textContent.trim())
+            .map(el => parseFloat(getComputedStyle(el).fontSize)))""")
+        assert smallest >= 12
+
         page.fill("#food-custom-input", "螺蛳粉")
         page.locator('#modal-food-wheel button[onclick*="addFromInput"]').click()
         page.wait_for_timeout(150)
         text = page.locator("#modal-food-wheel").inner_text()
         assert "螺蛳粉" in text and "蛳粉" in text
         assert not any(ch in text for ch in "🎲🎰🔄➕📋⭐✨🎉")
+        # The pool refreshes in place: the dialog keeps trapping keyboard focus and hands it back to the input.
+        assert page.evaluate("document.getElementById('modal-food-wheel').contains(document.activeElement)")
+        assert page.evaluate("document.activeElement.id") == "food-custom-input"
+        # Markup typed as a custom name is rendered as text, never as HTML.
+        page.fill("#food-custom-input", "<b>黄焖鸡</b>")
+        page.keyboard.press("Enter")
+        page.wait_for_timeout(150)
+        assert page.locator("#modal-food-wheel .fw-chip b").count() == 0
+        assert "<b>黄焖鸡</b>" in page.locator("#modal-food-wheel .fw-chips").inner_text()
+
+        idle = page.locator("#wheel-result-name").inner_text()
+        page.locator("#btn-spin-wheel").click()
+        page.wait_for_function("!FoodWheel.isSpinning")
+        result = page.locator("#wheel-result-name").inner_text()
+        assert result != idle
+        assert result in page.locator("#modal-food-wheel .fw-chips").inner_text()
+        assert page.locator("#modal-food-wheel .fw-stage-kicker").inner_text() in ("就吃这个", "你加的候选", "打卡过的店")
+        assert page.locator("#wheel-result-name").get_attribute("aria-live") == "polite"
+        # The name is fitted to one line instead of wrapping in the middle of a word.
+        assert page.locator("#wheel-result-name").evaluate(
+            "el => Math.round(el.getBoundingClientRect().height / parseFloat(getComputedStyle(el).lineHeight))") == 1
         page.keyboard.press("Escape")
         page.wait_for_selector("#modal-food-wheel", state="hidden")
+
+
+def test_wheel_and_tall_modals_scroll_on_small_screens(live_server, browser):
+    """窄屏抽屉里高于屏幕的内容必须可以滚动到达：轮盘候选池、添加记录的保存按钮。"""
+    with browser.new_context(viewport={"width": 375, "height": 667}, reduced_motion="reduce", service_workers="block") as context:
+        page = context.new_page()
+        page.goto(f"{live_server}/")
+        page.wait_for_selector("#photo-grid .photo-card")
+
+        def sheet_metrics(selector):
+            return page.evaluate("""(selector) => {
+                const modal = document.querySelector(selector + ' .modal');
+                const body = modal.querySelector('.modal-body');
+                return { display: getComputedStyle(modal).display,
+                         modal: [modal.clientHeight, modal.scrollHeight],
+                         body: [body.clientHeight, body.scrollHeight] };
+            }""", selector)
+
+        page.evaluate("FoodWheel.open()")
+        page.wait_for_selector("#modal-food-wheel.active")
+        metrics = sheet_metrics("#modal-food-wheel")
+        assert metrics["display"] == "flex"
+        assert metrics["modal"][0] == metrics["modal"][1]  # the sheet itself never overflows
+        assert metrics["body"][1] > metrics["body"][0]     # the body is the one scroll region
+        last_chip = page.locator("#modal-food-wheel .fw-chip").last
+        last_chip.scroll_into_view_if_needed()
+        last_chip.click(trial=True)
+        assert page.evaluate("document.documentElement.scrollWidth") <= 375
+        assert page.locator("#modal-food-wheel .fw-quick-list").evaluate("el => el.scrollWidth > el.clientWidth")
+        page.keyboard.press("Escape")
+        page.wait_for_selector("#modal-food-wheel", state="hidden")
+
+        page.locator(".hero-actions .btn-primary").click()
+        page.wait_for_selector("#modal-add.active")
+        metrics = sheet_metrics("#modal-add")
+        assert metrics["modal"][0] == metrics["modal"][1]
+        page.locator("#btn-save-record").scroll_into_view_if_needed()
+        page.locator("#btn-save-record").click(trial=True)
+        page.keyboard.press("Escape")
+        page.wait_for_selector("#modal-add", state="hidden")
 
 
 def test_add_form_is_plain_and_photos_are_visible(live_server, browser):
@@ -408,7 +486,7 @@ def test_search_load_more_and_save_state(live_server, browser):
         assert page.locator("#empty-title").inner_text() == "没有找到相关足迹"
         assert page.locator("#btn-reset-record-filter").inner_text() == "清除搜索"
         page.locator("#btn-reset-record-filter").click()
-        assert page.locator("#photo-grid .photo-card").count() == 4
+        assert page.locator("#photo-grid .photo-card").count() == 5  # love 记录现在也显示在“全部”里
         assert search.input_value() == ""
 
         # More than 12 records reveal incrementally instead of hiding the rest.
@@ -450,3 +528,375 @@ def test_search_load_more_and_save_state(live_server, browser):
         page.evaluate("window.__releaseSave()")
         page.wait_for_function("!document.getElementById('btn-save-record').disabled")
         assert page.locator("#btn-save-record").inner_text() == "保存记录"
+
+
+def _api_json(url, headers, method="GET", payload=None):
+    data = json.dumps(payload).encode("utf-8") if payload is not None else None
+    request = urllib.request.Request(url, data=data, method=method, headers=dict(
+        {"Content-Type": "application/json"}, **headers))
+    try:
+        with urllib.request.urlopen(request, timeout=10) as response:
+            return response.status, json.loads(response.read().decode("utf-8"))
+    except urllib.error.HTTPError as error:
+        body = error.read().decode("utf-8")
+        return error.code, json.loads(body) if body else None
+
+
+def _register_through_ui(page, username, password):
+    page.click("#btn-login")
+    page.wait_for_selector("#modal-auth.active", timeout=3000)
+    if not page.locator("#auth-confirm-group").is_visible():
+        page.click("#auth-toggle-btn")
+    page.fill("#auth-username", username)
+    page.fill("#auth-password", password)
+    page.fill("#auth-confirm-password", password)
+    page.click("#auth-submit-btn")
+    page.wait_for_selector("#modal-auth", state="hidden", timeout=5000)
+    page.wait_for_function("authState.token && authState.user")
+    return page.evaluate("authState.token")
+
+
+def test_offline_feature_and_expense_sync_on_reconnect(live_server, browser):
+    """离线修改的扩展数据与新增/删除的费用进入 Outbox，恢复联网后自动补传，服务端可查且不重复。"""
+    with browser.new_context(viewport={"width": 1280, "height": 900}, reduced_motion="reduce",
+                             service_workers="block") as context:
+        page = context.new_page()
+        page.goto(f"{live_server}/")
+        page.wait_for_selector("#photo-grid .photo-card")
+        token = _register_through_ui(page, f"offline_{int(time.time() * 1000)}", "offlinepass123")
+        auth = {"Authorization": f"Bearer {token}"}
+        api = f"{live_server}/api"
+
+        context.set_offline(True)
+
+        # 离线添加愿望：本地已更新，云端同步失败后进入队列
+        page.evaluate("handleFeature('wishlist')")
+        page.fill("#wish-input", "离线愿望")
+        page.click("#modal-feature button[onclick='addWish()']")
+        page.wait_for_function("FootprintDB.getAllOutbox().then(items => items.some(i => i.action === 'sync_feature'))")
+        page.keyboard.press("Escape")
+        page.wait_for_selector("#modal-feature", state="hidden")
+
+        # 离线新增费用：列表回落到本地数据，新增项进入队列
+        page.evaluate("handleFeature('expense')")
+        page.wait_for_selector("#expense-amount")
+        page.fill("#expense-amount", "66.5")
+        page.click("#modal-feature button[onclick='ExpenseModule.addFromForm()']")
+        page.wait_for_function("document.getElementById('toast').textContent.includes('已添加（本地）')")
+        page.wait_for_function("FootprintDB.getAllOutbox().then(items => items.some(i => i.action === 'add_expense'))")
+
+        items = page.evaluate("FootprintDB.getAllOutbox()")
+        feature = next(i for i in items if i["action"] == "sync_feature")
+        expense = next(i for i in items if i["action"] == "add_expense")
+        owner_id = page.evaluate("authState.user.id")
+        # featureKey 与所属账号随队列项保存，旧版本会在入队时丢失 featureKey 导致静默丢弃
+        assert feature["featureKey"] == "wishes"
+        titles = [w["title"] for w in feature["payload"]["data"]]
+        assert titles[-1] == "离线愿望"  # 首次使用的账号带有示例愿望，新增项排在末尾
+        assert feature["ownerId"] == owner_id
+        assert expense["recordId"] == expense["payload"]["id"]
+        assert expense["payload"]["id"].startswith("exp_")
+        assert expense["payload"]["amount"] == 66.5
+        assert expense["ownerId"] == owner_id
+        page.keyboard.press("Escape")
+        page.wait_for_selector("#modal-feature", state="hidden")
+
+        # 恢复联网：online 事件触发自动补传，无需手动点击同步
+        context.set_offline(False)
+        page.wait_for_function("FootprintDB.getOutboxCount().then(count => count === 0)", timeout=15000)
+        page.wait_for_function("!SyncEngine.isSyncing()")  # 批次收尾后释放同步锁
+
+        status, wishes = _api_json(f"{api}/features/wishes", auth)
+        assert status == 200
+        assert [w["title"] for w in wishes["data"]] == titles
+        status, expenses = _api_json(f"{api}/expenses", auth)
+        assert status == 200
+        assert [(e["id"], e["amount"]) for e in expenses] == [(expense["payload"]["id"], 66.5)]
+
+        # 模拟补传重试：同一客户端 ID 再次入队并推送，服务端不产生重复账单
+        page.evaluate("(payload) => FootprintDB.addToOutbox({ action: 'add_expense', recordId: payload.id, payload })",
+                      expense["payload"])
+        result = page.evaluate("SyncEngine.flushOutbox(apiFetch)")
+        assert result == {"syncedCount": 1, "remaining": 0}
+        assert page.evaluate("SyncEngine.isSyncing()") is False
+        _, expenses = _api_json(f"{api}/expenses", auth)
+        assert len(expenses) == 1
+
+        # 离线删除费用：入队 delete_expense，联网后云端同步删除
+        context.set_offline(True)
+        page.evaluate("handleFeature('expense')")
+        page.wait_for_selector("#expense-amount")
+        page.evaluate("(id) => ExpenseModule.remove(id)", expense["payload"]["id"])
+        page.wait_for_function("FootprintDB.getAllOutbox().then(items => items.some(i => i.action === 'delete_expense'))")
+        context.set_offline(False)
+        page.wait_for_function("FootprintDB.getOutboxCount().then(count => count === 0)", timeout=15000)
+        _, expenses = _api_json(f"{api}/expenses", auth)
+        assert expenses == []
+
+        # 清掉本地缓存后刷新：页面从服务端取回已同步的数据，队列保持为空
+        page.evaluate("localStorage.removeItem('wishes')")
+        page.reload()
+        page.wait_for_function("(JSON.parse(localStorage.getItem('wishes') || '[]').some(w => w.title === '离线愿望'))")
+        assert page.evaluate("FootprintDB.getOutboxCount().then(count => count)") == 0
+        context.close()
+
+
+def test_account_security_change_password_and_logout_all(live_server, browser):
+    """用户菜单的「账号安全」可修改密码、退出全部设备；旧 Token 立即失效，本会话换发新 Token。"""
+    with browser.new_context(viewport={"width": 1280, "height": 900}, reduced_motion="reduce",
+                             service_workers="block") as context:
+        page = context.new_page()
+        page.goto(f"{live_server}/")
+        page.wait_for_selector("#photo-grid .photo-card")
+        username = f"acct_{int(time.time() * 1000)}"
+        old_token = _register_through_ui(page, username, "oldpass12345")
+        api = f"{live_server}/api"
+
+        page.click("#user-btn")
+        page.locator("#user-dropdown button", has_text="账号安全").click()
+        page.wait_for_selector("#modal-account.active")
+
+        # 当前密码错误：服务端 401，提示原文，登录态不变
+        page.fill("#account-current-password", "wrong-pass-1")
+        page.fill("#account-new-password", "newpass12345")
+        page.fill("#account-confirm-password", "newpass12345")
+        page.click("#account-submit-btn")
+        page.wait_for_function("document.getElementById('account-error').textContent.includes('当前密码不正确')")
+        assert page.evaluate("authState.token") == old_token
+
+        # 两次输入不一致：本地拦截
+        page.fill("#account-current-password", "oldpass12345")
+        page.fill("#account-confirm-password", "different123")
+        page.click("#account-submit-btn")
+        page.wait_for_function("document.getElementById('account-error').textContent.includes('不一致')")
+
+        page.fill("#account-confirm-password", "newpass12345")
+        page.click("#account-submit-btn")
+        page.wait_for_selector("#modal-account", state="hidden", timeout=5000)
+        new_token = page.evaluate("authState.token")
+        assert new_token and new_token != old_token
+        assert page.evaluate("localStorage.getItem('footprint_token')") == new_token
+        assert page.input_value("#account-current-password") == ""  # 关闭即清空密码输入
+        assert _api_json(f"{api}/records", {"Authorization": f"Bearer {old_token}"})[0] == 401
+        assert _api_json(f"{api}/records", {"Authorization": f"Bearer {new_token}"})[0] == 200
+        assert _api_json(f"{api}/auth/login", {}, "POST", {"username": username, "password": "oldpass12345"})[0] == 401
+        assert _api_json(f"{api}/auth/login", {}, "POST", {"username": username, "password": "newpass12345"})[0] == 200
+
+        # 退出全部设备：确认后版本再递增，旧 Token 失效
+        page.click("#user-btn")
+        page.locator("#user-dropdown button", has_text="账号安全").click()
+        page.wait_for_selector("#modal-account.active")
+        page.click("#account-logout-all-btn")
+        page.wait_for_function("document.activeElement.closest('#app-dialog-overlay') !== null")
+        page.click("#app-dialog-confirm-btn")
+        page.wait_for_selector("#modal-account", state="hidden", timeout=5000)
+        newest = page.evaluate("authState.token")
+        assert newest not in (old_token, new_token)
+        assert _api_json(f"{api}/records", {"Authorization": f"Bearer {new_token}"})[0] == 401
+        assert _api_json(f"{api}/records", {"Authorization": f"Bearer {newest}"})[0] == 200
+        assert page.locator("#user-name").inner_text() == username  # 本设备保持登录
+        context.close()
+
+
+def _static_server(roots):
+    """静态文件服务：始终返回 roots[0] 指向的目录（测试中切换它即可模拟一次部署更新），响应不缓存。"""
+    content_types = {".html": "text/html; charset=utf-8", ".js": "application/javascript; charset=utf-8",
+                     ".css": "text/css; charset=utf-8", ".json": "application/json", ".webp": "image/webp",
+                     ".svg": "image/svg+xml", ".png": "image/png"}
+
+    class Handler(http.server.BaseHTTPRequestHandler):
+        def do_GET(self):
+            root = os.path.normpath(roots[0])
+            path = urllib.parse.urlparse(self.path).path
+            target = os.path.normpath(os.path.join(root, path.lstrip("/") or "index.html"))
+            if not target.startswith(root) or not os.path.isfile(target):
+                self.send_response(404)
+                self.end_headers()
+                return
+            with open(target, "rb") as handle:
+                body = handle.read()
+            self.send_response(200)
+            self.send_header("Content-Type", content_types.get(os.path.splitext(target)[1], "application/octet-stream"))
+            self.send_header("Content-Length", str(len(body)))
+            self.send_header("Cache-Control", "no-cache")
+            self.end_headers()
+            self.wfile.write(body)
+
+        def log_message(self, *args):
+            pass
+
+    with socket.socket() as probe:
+        probe.bind(("127.0.0.1", 0))
+        port = probe.getsockname()[1]
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", port), Handler)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    return server, f"http://127.0.0.1:{port}"
+
+
+def test_service_worker_update_refreshes_a_stale_shell(browser, tmp_path):
+    """页面由旧版 Service Worker 控制时，新版接管后自动刷新一次即可换新；首次安装与输入过程中不刷新。"""
+    frontend = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))), "frontend")
+    stale = tmp_path / "stale"
+    shutil.copytree(frontend, stale)
+    # 上一版：缓存名不同，并给 wheel 脚本打上旧版标记
+    stale_sw = (stale / "sw.js").read_text(encoding="utf-8")
+    cache_name = re.search(r"CACHE_NAME = '([^']+)'", stale_sw).group(1)
+    assert f"'{cache_name}'" in stale_sw
+    (stale / "sw.js").write_text(stale_sw.replace(f"'{cache_name}'", "'footprint-test-stale'"), encoding="utf-8")
+    wheel = stale / "js" / "food-wheel.js"
+    wheel.write_text(wheel.read_text(encoding="utf-8") + "\nwindow.__shellBuild = 'stale';\n", encoding="utf-8")
+
+    roots = [str(stale)]
+    server, base_url = _static_server(roots)
+    controlled = "navigator.serviceWorker.controller && document.readyState === 'complete'"
+    new_cache = f"caches.keys().then(keys => keys.includes('{cache_name}'))"
+    try:
+        # 1) 旧版控制的页面：部署更新后手动刷新一次，新 Worker 接管即自动再刷新一次换新
+        context = browser.new_context(viewport={"width": 1280, "height": 900})
+        loads = []
+        page = context.new_page()
+        page.on("load", lambda: loads.append(1))
+        page.goto(base_url + "/")
+        page.wait_for_function(controlled)
+        page.wait_for_function("window.__shellBuild === 'stale'")
+        roots[0] = frontend
+        page.reload()
+        page.wait_for_function("document.readyState === 'complete' && typeof FoodWheel !== 'undefined' && window.__shellBuild === undefined", timeout=20000)
+        page.wait_for_function(new_cache)
+        assert page.evaluate(f"caches.keys().then(keys => keys.filter(key => key !== '{cache_name}').length)") == 0
+        page.wait_for_timeout(1500)
+        assert len(loads) == 3  # 首次打开、手动刷新、自动刷新；没有循环刷新
+        context.close()
+
+        # 2) 已打开的页面正在输入时，后台升级不刷新
+        roots[0] = str(stale)
+        context = browser.new_context(viewport={"width": 1280, "height": 900})
+        loads = []
+        page = context.new_page()
+        page.on("load", lambda: loads.append(1))
+        page.goto(base_url + "/")
+        page.wait_for_function(controlled)
+        page.reload()
+        page.wait_for_function(controlled)
+        page.focus("#record-search")
+        page.keyboard.type("火锅")
+        roots[0] = frontend
+        page.evaluate("navigator.serviceWorker.register('./sw.js', { updateViaCache: 'none' })")
+        page.wait_for_function(new_cache, timeout=20000)
+        page.wait_for_timeout(1500)
+        assert len(loads) == 2
+        assert page.evaluate("document.activeElement.id") == "record-search"
+        assert page.input_value("#record-search") == "火锅"
+        context.close()
+
+        # 3) 首次访问（此前没有 Worker）：安装并接管后不刷新
+        context = browser.new_context(viewport={"width": 1280, "height": 900})
+        loads = []
+        page = context.new_page()
+        page.on("load", lambda: loads.append(1))
+        page.goto(base_url + "/")
+        page.wait_for_function(controlled)
+        page.wait_for_function(new_cache)
+        page.wait_for_timeout(1500)
+        assert len(loads) == 1
+        context.close()
+    finally:
+        server.shutdown()
+        server.server_close()
+
+def test_local_upload_and_stored_content_are_not_executed(live_server, browser):
+    """本地选图必须能上传成功；导入的记录标题只能以文本呈现，不能执行脚本。"""
+    png = base64.b64decode(
+        'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==')
+    with browser.new_context(viewport={"width": 1280, "height": 900}, reduced_motion="reduce",
+                             service_workers="block") as context:
+        page = context.new_page()
+        page.goto(f"{live_server}/")
+        page.wait_for_selector("#photo-grid .photo-card")
+        username = f"upload_{int(time.time() * 1000)}"
+        token = _register_through_ui(page, username, "uploadpass123")
+        auth = {"Authorization": f"Bearer {token}"}
+        api = f"{live_server}/api"
+
+        # 1) 本地文件上传（会经过 apiFetch；FormData 不能带 JSON Content-Type）
+        page.locator(".hero-actions .btn-primary").click()
+        page.wait_for_selector("#modal-add.active")
+        page.set_input_files("#file-input", files=[{
+            "name": "照片.png", "mimeType": "image/png", "buffer": png,
+        }])
+        page.wait_for_function("() => state.images.length === 1", timeout=20000)
+        uploaded = page.evaluate("state.images[0]")
+        assert uploaded.startswith("/uploads/"), uploaded
+        page.fill("#input-title", "本地上传记录")
+        page.locator("#btn-save-record").click()
+        page.wait_for_function("() => !document.getElementById('btn-save-record').disabled", timeout=20000)
+        page.wait_for_timeout(500)
+        saved = _api_json(f"{api}/records", auth)[1]
+        record = next(r for r in saved if r["title"] == "本地上传记录")
+        assert record["images"] and record["images"][0].startswith("/uploads/")
+
+        # 2) 恶意记录标题：后台表格按文本渲染，不执行
+        _api_json(f"{api}/records/import", auth, "POST", {"records": [{
+            "id": "xss_e2e_000001", "mode": "travel",
+            "title": '<img src=x onerror="window.__xssAdmin=1">',
+        }]})
+        page.goto(f"{live_server}/admin.html")
+        page.wait_for_timeout(1200)
+        page.evaluate("switchTab('footprints')")
+        page.wait_for_timeout(1200)
+        assert page.evaluate("window.__xssAdmin || 0") == 0
+        assert '<img src=x onerror=' in page.locator("body").inner_text()
+
+
+def test_album_skeleton_appears_during_delayed_records_fetch(live_server, browser):
+    """首屏请求未完成时显示骨架卡，数据返回后必须全部清除。"""
+    with browser.new_context(viewport={"width": 1280, "height": 900}, reduced_motion="reduce",
+                             service_workers="block") as context:
+        page = context.new_page()
+        page.add_init_script("""
+            window.__albumSkeletonEvents = [];
+            let previousCount = -1;
+            const snapshot = () => {
+                const count = document.querySelectorAll('.skeleton-card').length;
+                if (count === previousCount) return;
+                previousCount = count;
+                window.__albumSkeletonEvents.push({
+                    count,
+                    readyState: document.readyState,
+                });
+            };
+            new MutationObserver(snapshot).observe(document, {subtree: true, childList: true});
+            snapshot();
+        """)
+
+        def delayed_records(route):
+            time.sleep(0.8)
+            route.fulfill(status=200, content_type="application/json", body="[]")
+
+        page.route("**/api/records**", delayed_records)
+        page.goto(f"{live_server}/", wait_until="domcontentloaded")
+        page.wait_for_function("""() => {
+            const events = window.__albumSkeletonEvents;
+            return events.some(event => event.count === 6) && events.at(-1).count === 0;
+        }""")
+        events = page.evaluate("window.__albumSkeletonEvents")
+        assert any(event["count"] == 6 and event["readyState"] == "loading" for event in events), events
+        assert page.locator("#photo-grid .skeleton-card").count() == 0
+
+
+def test_record_summary_copy_with_clipboard_permission(live_server, browser):
+    """授权剪贴板后，记录详情应复制真实摘要并给出成功反馈。"""
+    with browser.new_context(viewport={"width": 1280, "height": 900}, reduced_motion="reduce",
+                             service_workers="block",
+                             permissions=["clipboard-read", "clipboard-write"]) as context:
+        page = context.new_page()
+        page.goto(f"{live_server}/")
+        page.wait_for_selector("#photo-grid .photo-card")
+        title = page.locator("#photo-grid .photo-card-title").first.inner_text()
+        page.locator("#photo-grid .photo-card").first.click()
+        page.wait_for_selector("#modal-feature.active")
+        page.get_by_role("button", name="复制摘要", exact=True).click()
+        page.wait_for_function("document.querySelector('#toast').textContent.includes('摘要已复制')")
+        copied = page.evaluate("navigator.clipboard.readText()")
+        assert copied.startswith(title), (title, copied)
+        assert "\n" in copied

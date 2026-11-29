@@ -6,6 +6,12 @@
  */
 
 const GlobeConquest = {
+    esc(value) {
+        return String(value == null ? '' : value).replace(/[&<>"']/g, char => ({
+            '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
+        }[char]));
+    },
+
     globeInstance: null,
     isAutoRotate: true,
     currentView: 'china', // 'china' | 'global'
@@ -579,7 +585,7 @@ const GlobeConquest = {
                         <div class="beacon-glow"></div>
                         <div class="beacon-core"></div>
                         <div class="beacon-tag">
-                            <span class="beacon-title">${d.name}</span>
+                            <span class="beacon-title">${GlobeConquest.esc(d.name)}</span>
                             ${d.count > 1 ? `<span class="beacon-count">${d.count}</span>` : ''}
                         </div>
                     `;

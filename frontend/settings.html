@@ -586,42 +586,6 @@
         </div>
 
         <!-- Couple Mode Overlay Card -->
-        <div class="card" style="border:1px solid rgba(236,72,153,0.35);background:linear-gradient(180deg, rgba(236,72,153,0.03) 0%, transparent 100%)">
-            <div class="card-header">
-                <div class="card-title" style="display:flex;align-items:center;gap:8px">
-                    <span>💑</span><span>情侣模式 (Couple Mode) 专属增强层</span>
-                </div>
-                <label class="switch">
-                    <input type="checkbox" id="couple-mode-toggle" onchange="toggleCoupleModeSettings()">
-                    <span class="slider"></span>
-                </label>
-            </div>
-            <div class="card-body">
-                <div id="couple-mode-content">
-                    <div style="display:grid;grid-template-columns:repeat(2,1fr);gap:16px;margin-bottom:16px">
-                        <div class="form-group">
-                            <label class="form-label">💕 相恋纪念日</label>
-                            <input type="date" class="form-input" id="together-date-input">
-                        </div>
-                        <div class="form-group">
-                            <label class="form-label">💌 伴侣昵称 / 专属寄语</label>
-                            <input type="text" class="form-input" id="partner-name-input" placeholder="例如: 亲爱的TA / 记录我们的浪漫时光">
-                        </div>
-                    </div>
-                    <div style="background:rgba(236,72,153,0.08);border:1px dashed rgba(236,72,153,0.3);border-radius:10px;padding:12px 16px;font-size:13px;color:var(--text);line-height:1.6">
-                        ✨ <b>开启后</b>：首页将注入专属浪漫光晕主题色彩、“在一起的时光”甜蜜天数横幅、专属情侣工具箱（纪念日、恋爱手账、约会计划、情侣任务），并在发布和筛选时增加情侣回忆通道。<br>
-                        🔒 <b>数据安全独立</b>：关闭模式后，首页立即恢复纯粹的个人足迹，<b>情侣数据在云端与本地依然完整独立保留</b>，重新开启即秒级还原。
-                    </div>
-
-                    <!-- 双人空间配对协同卡片 -->
-                    <div id="couple-pair-card-container"></div>
-                </div>
-            </div>
-            <div class="card-footer">
-                <span style="font-size:12px;color:var(--text-muted)">情侣数据物理独立隔离，开关随心</span>
-                <button class="btn btn-primary" onclick="saveCoupleSettings()" style="background:linear-gradient(135deg, #ec4899, #8b5cf6);border:none">保存情侣模式设置</button>
-            </div>
-        </div>
 
         <!-- Image Upload -->
         <div class="card">
@@ -1125,10 +1089,6 @@
             loadLockMode();
             renderFeatures();
             initSettingsUpload();
-            if (window.CouplePair) {
-                await CouplePair.fetchStatus();
-                CouplePair.renderCard('couple-pair-card-container');
-            }
         }
 
         // ========== Theme ==========
@@ -1552,24 +1512,7 @@
             toast('🤖 AI 配置已保存');
         }
 
-        async function saveCoupleSettings() {
-            const config = getConfig();
-            config.coupleMode = document.getElementById('couple-mode-toggle').checked;
-            config.togetherDate = document.getElementById('together-date-input').value;
-            config.partnerName = document.getElementById('partner-name-input').value.trim();
-            saveConfig(config);
-            await syncBackendConfig(config);
-            toast(config.coupleMode ? '💕 情侣模式配置已保存' : '🍃 已切换为纯净足迹模式');
-        }
 
-        async function toggleCoupleModeSettings() {
-            const toggle = document.getElementById('couple-mode-toggle');
-            const config = getConfig();
-            config.coupleMode = toggle.checked;
-            saveConfig(config);
-            await syncBackendConfig(config);
-            toast(toggle.checked ? '💕 情侣模式已开启' : '🍃 已恢复纯净足迹模式');
-        }
 
         // ========== Data ==========
         async function exportData() {
@@ -1645,7 +1588,6 @@
         // ========== Start ==========
         window.onload = init;
     </script>
-    <script src="js/couple-pair.js"></script>
     <script src="js/icons.js"></script>
 </body>
 </html>

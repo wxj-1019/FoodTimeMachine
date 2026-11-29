@@ -3,16 +3,23 @@
 从 backend/app.py 提取，供各路由蓝图共用。
 """
 
+import atexit
 import os
+import re
+import threading
 import uuid
 import ipaddress
 import urllib.parse
+from collections import OrderedDict
 from datetime import datetime
+import shutil
+
 from flask import g, has_request_context
 from werkzeug.utils import secure_filename
 
 from backend.exif_extractor import extract_gps_from_image, get_image_info, extract_datetime_from_image
-from backend.database import create_storage, create_record_store, get_storage_config, load_runtime_config, save_runtime_config
+from backend.database import (create_storage, create_record_store, get_storage_config, load_runtime_config,
+                               save_runtime_config, remove_runtime_config_keys)
 
 # HEIC / HEIF 动态解码支持（如运行环境中已安装 pillow-heif 则自动注册）
 try:
@@ -40,6 +47,9 @@ MAP_ENV_KEYS = {
     'bing': ('BING_MAP_KEY', 'bingKey', ''),
 }
 
+# 普通登录用户允许写入的配置键（情侣模式偏好）；其余键仅管理员可写
+USER_CONFIG_KEYS = {'apiBase'}
+
 CONFIG_KEYS = {
     'apiBase',
     'mapProvider', 'amapKey', 'baiduKey', 'tencentKey', 'bingKey',
@@ -51,14 +61,12 @@ CONFIG_KEYS = {
     'gcpProjectId', 'gcpBucket', 'gcpCredentials',
     'azureAccountName', 'azureAccountKey', 'azureContainer',
     'aiApiKey', 'aiApiBase', 'aiModel',
-    'coupleMode', 'togetherDate', 'partnerName',
     'layoutConfig',
-    'wechatAppId', 'wechatAppSecret', 'wechatMockLogin',
+    'wechatAppId', 'wechatAppSecret',
     'dbUrl', 'databaseType',
 }
 
 SECRET_KEYS = {
-    'amapKey', 'baiduKey', 'tencentKey', 'bingKey',
     'aliyunAccessKey', 'aliyunSecretKey',
     'tencentSecretId', 'tencentSecretKey',
     'qiniuAccessKey', 'qiniuSecretKey',
@@ -73,19 +81,107 @@ SECRET_KEYS = {
 os.makedirs(UPLOAD_FOLDER, exist_ok=True)
 
 
+def _env_int(name: str, default: int) -> int:
+    try:
+        return int(os.environ.get(name, str(default)))
+    except (TypeError, ValueError):
+        return default
+
+
+def check_upload_allowed(owner_id, incoming: int = 1):
+    """上传前的配额守卫：单批文件数、磁盘剩余空间、用户媒体数量。返回错误文案或 None。"""
+    max_files = _env_int('MAX_BATCH_UPLOAD_FILES', 50)
+    quota_files = _env_int('MEDIA_QUOTA_FILES', 5000)
+    min_free_mb = _env_int('MIN_FREE_DISK_MB', 200)
+
+    if incoming > max_files:
+        return f'单次最多上传 {max_files} 个文件'
+    try:
+        free_bytes = shutil.disk_usage(UPLOAD_FOLDER).free
+        if free_bytes < min_free_mb * 1024 * 1024:
+            return '服务器磁盘空间不足，暂时无法上传'
+    except OSError:
+        pass
+    if owner_id and create_record_store:
+        try:
+            store = get_record_store()
+            if hasattr(store, 'count_media_assets'):
+                used = store.count_media_assets(owner_id)
+                if used + incoming > quota_files:
+                    return f'媒体文件数量已达上限（{quota_files} 个），请先清理旧照片'
+        except Exception:
+            pass
+    return None
+
+
 # ────────────────── 存储 & 配置 ──────────────────
 
+_STORE_CACHE = OrderedDict()
+_STORE_CACHE_MAX = 8
+_STORE_CACHE_LOCK = threading.Lock()
+
+
+def _store_cache_key():
+    """按实际连接目标生成缓存键：测试会在每个用例里切换临时库，必须区分。"""
+    db_type = os.environ.get('DB_TYPE', 'sqlite').lower()
+    if db_type in ('postgres', 'postgresql'):
+        target = (db_type, os.environ.get('DB_HOST', ''), os.environ.get('DB_PORT', ''),
+                  os.environ.get('DB_NAME', ''), os.environ.get('DB_USER', ''))
+    elif db_type == 'json':
+        target = (db_type, METADATA_FILE)
+    else:
+        target = (db_type, os.environ.get('DB_NAME', ''), METADATA_FILE)
+    return target
+
+
+def _close_store(store):
+    try:
+        store.close()
+    except Exception:
+        pass
+
+
+@atexit.register
+def _close_cached_stores():
+    with _STORE_CACHE_LOCK:
+        while _STORE_CACHE:
+            _close_store(_STORE_CACHE.popitem(last=False)[1])
+
+
 def get_record_store():
-    """获取记录存储实例；同一请求内复用，避免重复建连与 schema 初始化。"""
+    """获取记录存储实例：进程内按连接目标缓存，避免每个请求重跑建表 DDL 与反复建连。
+
+    SQLite store 持有线程本地连接、Postgres store 每次操作独立建连，实例本身可安全共享。
+    """
     if not create_record_store:
         raise RuntimeError('数据库模块不可用')
-    if not has_request_context():
-        return create_record_store(METADATA_FILE)
-    store = g.get('_record_store')
-    if store is None:
-        store = create_record_store(METADATA_FILE)
-        g._record_store = store
+    key = _store_cache_key()
+    with _STORE_CACHE_LOCK:
+        store = _STORE_CACHE.get(key)
+        if store is not None:
+            _STORE_CACHE.move_to_end(key)
+            return store
+    store = create_record_store(METADATA_FILE)
+    with _STORE_CACHE_LOCK:
+        existing = _STORE_CACHE.get(key)
+        if existing is not None:
+            _close_store(store)
+            return existing
+        _STORE_CACHE[key] = store
+        _STORE_CACHE.move_to_end(key)
+        while len(_STORE_CACHE) > _STORE_CACHE_MAX:
+            _close_store(_STORE_CACHE.popitem(last=False)[1])
     return store
+
+
+COUPLE_CONFIG_KEYS = {'coupleMode', 'togetherDate', 'partnerName'}
+
+
+def prune_couple_config():
+    """移除已下线的情侣空间配置键（一次性清理）。"""
+    if not remove_runtime_config_keys:
+        return []
+    return remove_runtime_config_keys(COUPLE_CONFIG_KEYS)
 
 
 def get_runtime_config():
@@ -177,8 +273,14 @@ def parse_int(value):
 
 def save_upload_file(file):
     """保存上传文件，提取图片信息，并按配置写入本地或云存储。"""
-    original_name = secure_filename(file.filename or '')
-    ext = original_name.rsplit('.', 1)[1].lower()
+    raw_name = file.filename or ''
+    # 扩展名必须取自原始文件名：secure_filename('照片.jpg') == 'jpg'，会把扩展名抹掉
+    if '.' not in raw_name:
+        return None, {'error': '文件名缺少扩展名'}
+    ext = raw_name.rsplit('.', 1)[1].lower()
+    if ext not in ALLOWED_EXTENSIONS:
+        return None, {'error': f'不支持的文件类型: .{ext}'}
+    original_name = secure_filename(raw_name) or f'upload.{ext}'
     filename = f"{uuid.uuid4().hex}.{ext}"
     filepath = os.path.join(UPLOAD_FOLDER, filename)
     file.save(filepath)
@@ -237,14 +339,34 @@ def save_upload_file(file):
     }, None
 
 
+SAFE_UPLOAD_NAME = re.compile(r'^[A-Za-z0-9][A-Za-z0-9._-]{0,120}$')
+
+
+def _safe_upload_path(image_url):
+    """把记录里的图片地址解析为上传目录内的安全路径；越界或可疑名称返回 None。"""
+    if '/uploads/' not in image_url:
+        return None
+    filename = os.path.basename(image_url.rsplit('/uploads/', 1)[1].split('?')[0].split('#')[0])
+    if not filename or not SAFE_UPLOAD_NAME.match(filename):
+        return None
+    upload_root = os.path.realpath(UPLOAD_FOLDER)
+    filepath = os.path.realpath(os.path.join(upload_root, filename))
+    if os.path.dirname(filepath) != upload_root:
+        return None
+    return filepath
+
+
 def delete_record_assets(record):
-    """删除记录关联的本地或云端图片资源。"""
+    """删除记录关联的本地或云端图片资源；只允许删除上传目录内的文件。"""
     for image_url in record.get('images', []):
-        if '/uploads/' in image_url:
-            filename = image_url.rsplit('/uploads/', 1)[1]
-            filepath = os.path.join(UPLOAD_FOLDER, filename)
-            if os.path.exists(filepath):
+        if not isinstance(image_url, str):
+            continue
+        filepath = _safe_upload_path(image_url)
+        if filepath and os.path.isfile(filepath):
+            try:
                 os.remove(filepath)
+            except OSError:
+                pass
 
     for image_meta in record.get('metadata', {}).get('images', []):
         storage_key = image_meta.get('storage_key') or image_meta.get('filename')
@@ -259,6 +381,32 @@ def delete_record_assets(record):
             pass
 
 
+SAFE_RECORD_ID = re.compile(r'^[A-Za-z0-9_-]{8,64}$')
+_UNSAFE_IMAGE_CHARS = frozenset(chr(code) for code in (34, 39, 60, 62, 92))
+_CONTROL_CHARS = {chr(code) for code in range(32)}
+
+
+def clean_image_list(images):
+    """过滤记录图片地址：只保留字符串、拒绝可破坏 HTML 属性的字符与路径穿越。"""
+    cleaned = []
+    if not isinstance(images, list):
+        return cleaned
+    for value in images[:100]:
+        if not isinstance(value, str):
+            continue
+        item = value.strip()
+        if not item or len(item) > 2000:
+            continue
+        if any(ch in _UNSAFE_IMAGE_CHARS or ch in _CONTROL_CHARS or ch.isspace() for ch in item):
+            continue
+        if '..' in item:
+            continue
+        if not item.startswith(('/uploads/', '/assets/', '/api/', 'data:image/', 'http://', 'https://')):
+            continue
+        cleaned.append(item)
+    return cleaned
+
+
 def normalize_record_payload(data, record_id=None):
     """把前端/导入数据规范化为记录存储结构。"""
     now = datetime.now().isoformat()
@@ -267,23 +415,34 @@ def normalize_record_payload(data, record_id=None):
     if is_couple:
         metadata['is_couple'] = True
 
+    raw_id = record_id or data.get('id')
+    safe_id = raw_id if isinstance(raw_id, str) and SAFE_RECORD_ID.match(raw_id) else uuid.uuid4().hex
+
+    def text(value, default='', limit=2000):
+        return value.strip()[:limit] if isinstance(value, str) else default
+
+    if not isinstance(metadata, dict):
+        metadata = {}
+    tags = data.get('tags', [])
+    tags = [tag.strip()[:40] for tag in tags if isinstance(tag, str) and tag.strip()][:20] if isinstance(tags, list) else []
+
     return {
-        'id': record_id or data.get('id') or uuid.uuid4().hex,
-        'mode': data.get('mode', 'travel'),
+        'id': safe_id,
+        'mode': text(data.get('mode'), 'travel', 20) or 'travel',
         'is_couple': is_couple,
-        'title': data.get('title', '未命名记录'),
-        'description': data.get('description', ''),
-        'location': data.get('location'),
+        'title': text(data.get('title'), '未命名记录', 200) or '未命名记录',
+        'description': text(data.get('description'), '', 5000),
+        'location': text(data.get('location'), '') or None,
         'latitude': parse_float(data.get('latitude')),
         'longitude': parse_float(data.get('longitude')),
-        'date': data.get('date') or now[:10],
-        'images': data.get('images', []),
+        'date': text(data.get('date'), '', 40) or now[:10],
+        'images': clean_image_list(data.get('images', [])),
         'rating': parse_int(data.get('rating')),
         'price': parse_float(data.get('price')),
-        'tags': data.get('tags', []),
+        'tags': tags,
         'metadata': metadata,
-        'createdAt': data.get('createdAt') or now,
-        'updatedAt': data.get('updatedAt')
+        'createdAt': text(data.get('createdAt'), '', 40) or now,
+        'updatedAt': text(data.get('updatedAt'), '', 40) or None
     }
 
 

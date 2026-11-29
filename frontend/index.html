@@ -44,7 +44,6 @@
     <link rel="stylesheet" href="css/base.css">
     <link rel="stylesheet" href="css/components.css">
     <link rel="stylesheet" href="css/map.css">
-    <link rel="stylesheet" href="css/couple.css">
     <link rel="stylesheet" href="css/design-system.css">
     <link rel="stylesheet" href="css/home.css">
 
@@ -58,13 +57,11 @@
     <script src="js/storage.js"></script>
     <script src="js/dialog.js"></script>
     <script src="js/replay.js"></script>
-    <script src="js/quick-catch.js"></script>
     <script src="js/food-wheel.js"></script>
     <script src="js/coord-transform.js"></script>
     <script src="js/nearby-food.js"></script>
     <script src="js/food-rank.js"></script>
     <script src="js/share-link.js"></script>
-    <script src="js/couple-pair.js"></script>
     <script src="js/globe-conquest.js"></script>
     <script src="js/passport.js"></script>
     <script src="js/badges.js"></script>
@@ -85,16 +82,12 @@
             <div class="logo" onclick="location.reload()">
                 <div class="logo-icon-svg" id="logo-icon" data-icon="brand-logo" data-logo-size="34"></div>
                 <div class="logo-text">食光机</div>
-                <div class="couple-space-badge" id="couple-space-badge" style="display:none" title="双人情侣空间协同中">
-                    <span class="couple-dot"></span>
-                    <span id="couple-partner-badge">双人空间</span>
-                </div>
             </div>
             <div class="header-actions">
                 <div id="connection-status-badge" data-state="cloud" style="font-size:11px;padding:3px 10px;border-radius:999px;background:rgba(255,255,255,0.06);border:1px solid rgba(255,255,255,0.08);display:inline-flex;align-items:center;gap:5px;cursor:pointer;" title="当前运行与存储模式">
                     <span class="status-dot" aria-hidden="true"></span><span>云端已连接</span>
                 </div>
-                <button class="btn btn-icon btn-ghost" onclick="toggleLang()" id="lang-btn" title="切换语言"><span data-icon="globe"></span></button>
+                <button class="btn btn-icon btn-ghost" id="lang-btn" hidden title="英文模式暂仅覆盖主界面，暂不开放切换"><span data-icon="globe"></span></button>
                 <button class="btn btn-icon btn-ghost" onclick="toggleTheme()" id="theme-btn" title="切换主题"><span data-icon="moon"></span></button>
                 <button class="btn btn-icon btn-ghost" onclick="location.href='admin.html'" title="管理后台与设置"><span data-icon="layout-grid"></span></button>
                 <div id="auth-section">
@@ -110,6 +103,7 @@
                         <div class="user-dropdown" id="user-dropdown" inert>
                             <button type="button" class="user-dropdown-item" onclick="location.href='admin.html'"><span data-icon="layout-grid"></span> 网页管理后台</button>
                             <button type="button" class="user-dropdown-item" onclick="location.href='admin.html?tab=settings'"><span data-icon="settings"></span> 偏好与系统设置</button>
+                            <button type="button" class="user-dropdown-item" onclick="setUserMenu(false);openModal('account')"><span data-icon="lock"></span> 账号安全</button>
                             <button type="button" class="user-dropdown-item" onclick="setUserMenu(false);handleFeature('export')"><span data-icon="package"></span> 导出数据</button>
                             <div class="user-dropdown-divider"></div>
                             <button type="button" class="user-dropdown-item user-dropdown-logout" onclick="logout()"><span data-icon="key"></span> 退出登录</button>
@@ -124,7 +118,6 @@
                 <button class="mode-pill active" data-filter="all" onclick="setFootprintFilter('all', true)"><span data-icon="layers"></span><span>全部足迹</span></button>
                 <button class="mode-pill" data-filter="travel" onclick="setFootprintFilter('travel', true)"><span data-icon="compass"></span><span>旅行探索</span></button>
                 <button class="mode-pill" data-filter="food" onclick="setFootprintFilter('food', true)"><span data-icon="utensils"></span><span>美食寻味</span></button>
-                <button class="mode-pill" data-filter="love" id="couple-filter-pill" style="display:none" onclick="setFootprintFilter('love', true)"><span data-icon="heart"></span><span>专属回忆</span></button>
             </div>
         </div>
 
@@ -157,6 +150,9 @@
                 <button class="btn btn-ghost btn-sm" id="btn-clear-demo" style="display:none" onclick="clearDemoData()">清空示例</button>
                 <button class="btn btn-ghost btn-sm" onclick="handleFeature('timeline')" id="btn-all-records">查看全部 →</button>
                 </div>
+            </div>
+            <div id="demo-notice" style="display:none;margin:0 0 12px;font-size:12px;color:var(--text-muted);line-height:1.6">
+                当前展示的是示例数据，用于预览界面。点「记录这一刻」开始写自己的食光，或清空示例。
             </div>
             <div class="album-toolbar">
                 <label class="album-search">
@@ -207,14 +203,6 @@
         </section>
 
         <section class="content-section">
-            <div class="together-banner" id="together-banner" style="display:none">
-                <div class="together-heart" data-icon="heart"></div>
-                <div class="together-text">
-                    <div class="together-label" id="together-label">我们在一起</div>
-                    <div class="together-days" id="together-days">第 1 天</div>
-                </div>
-                <button class="btn btn-ghost btn-sm" onclick="setTogetherDate()" id="together-set-btn">设置日期</button>
-            </div>
             <div class="quick-stats glass">
                 <div class="quick-stat">
                     <span class="quick-stat-num" id="stat-records">0</span>
@@ -246,7 +234,7 @@
                         <button type="button" class="feature-pill-btn" data-feature="badges" onclick="BadgesModule.open()"><span class="pill-icon-box" data-icon="award"></span><span class="hub-card-title">成就</span><span class="hub-card-desc">旅行里程碑</span></button>
                         <button type="button" class="feature-pill-btn" data-feature="food-rank" onclick="handleFeature('food-rank')"><span class="pill-icon-box" data-icon="trophy"></span><span class="hub-card-title">美食榜</span><span class="hub-card-desc">城市美食榜</span></button>
                         <button type="button" class="feature-pill-btn" data-feature="packing" onclick="PackingListModule.open()"><span class="pill-icon-box" data-icon="briefcase"></span><span class="hub-card-title">行前清单</span><span class="hub-card-desc">出发前检查</span></button>
-                        <button type="button" class="feature-pill-btn" data-feature="replay" onclick="handleFeature('replay')"><span class="pill-icon-box" data-icon="play-circle"></span><span class="hub-card-title">轨迹回放</span><span class="hub-card-desc">重看走过的路线</span></button>
+                        <button type="button" class="feature-pill-btn" data-feature="replay" onclick="handleFeature('replay')"><span class="pill-icon-box" data-icon="play-circle"></span><span class="hub-card-title">足迹回放</span><span class="hub-card-desc">重看走过的路线</span></button>
                         <button type="button" class="feature-pill-btn" data-feature="cities" onclick="handleFeature('cities')"><span class="pill-icon-box" data-icon="building-2"></span><span class="hub-card-title">城市排行</span><span class="hub-card-desc">按足迹统计</span></button>
                         <button type="button" class="feature-pill-btn" data-feature="ai-story" onclick="handleFeature('ai-story')"><span class="pill-icon-box" data-icon="sparkles"></span><span class="hub-card-title">游记草稿</span><span class="hub-card-desc">AI 帮你整理</span></button>
                         <button type="button" class="feature-pill-btn" data-feature="expense" onclick="handleFeature('expense')"><span class="pill-icon-box" data-icon="wallet"></span><span class="hub-card-title">花费</span><span class="hub-card-desc">旅途账单</span></button>
@@ -257,49 +245,6 @@
                 </details>
             </section>
 
-            <!-- Couple Tools Section (Only shown when Couple Mode is active) -->
-            <div class="couple-tools-section" id="couple-tools-section" style="display:none">
-                <div class="couple-section-title">
-                    <span></span><span>情侣时光专属工具</span>
-                </div>
-                <div class="couple-tools-grid">
-                    <div class="couple-tool-card" onclick="handleFeature('anniversary')">
-                        <div class="couple-tool-icon" data-icon="calendar"></div>
-                        <div class="couple-tool-info">
-                            <div class="couple-tool-name">纪念日</div>
-                            <div class="couple-tool-desc" id="anniversary-quick-desc">倒数与提醒</div>
-                        </div>
-                    </div>
-                    <div class="couple-tool-card" onclick="handleFeature('notes')">
-                        <div class="couple-tool-icon" data-icon="mail"></div>
-                        <div class="couple-tool-info">
-                            <div class="couple-tool-name">恋爱手账</div>
-                            <div class="couple-tool-desc" id="notes-quick-desc">写给TA的悄悄话</div>
-                        </div>
-                    </div>
-                    <div class="couple-tool-card" onclick="handleFeature('date')">
-                        <div class="couple-tool-icon" data-icon="map-pin"></div>
-                        <div class="couple-tool-info">
-                            <div class="couple-tool-name">约会计划</div>
-                            <div class="couple-tool-desc" id="dates-quick-desc">浪漫行程清单</div>
-                        </div>
-                    </div>
-                    <div class="couple-tool-card" onclick="handleFeature('tasks')">
-                        <div class="couple-tool-icon" data-icon="heart"></div>
-                        <div class="couple-tool-info">
-                            <div class="couple-tool-name">甜蜜心愿</div>
-                            <div class="couple-tool-desc" id="tasks-quick-desc">一起做100件事</div>
-                        </div>
-                    </div>
-                    <div class="couple-tool-card" onclick="LoveCapsuleModule.open()" style="border-color:rgba(225,29,72,0.4);">
-                        <div class="couple-tool-icon" data-icon="hourglass" style="color:#F43F5E;"></div>
-                        <div class="couple-tool-info">
-                            <div class="couple-tool-name" style="color:#F43F5E;">大日子倒数 & 胶囊</div>
-                            <div class="couple-tool-desc">密信与下个纪念日</div>
-                        </div>
-                    </div>
-                </div>
-            </div>
 
         </section>
 
@@ -406,33 +351,27 @@
                     </div>
                 </div>
 
-                <div class="form-group" id="group-couple-tag" style="display:none">
-                    <label style="display:flex;align-items:center;gap:8px;cursor:pointer;user-select:none;padding:10px 14px;background:rgba(236,72,153,0.08);border:1px dashed rgba(236,72,153,0.35);border-radius:10px">
-                        <input type="checkbox" id="input-is-couple" style="accent-color:#EC4899;width:18px;height:18px">
-                        <span style="font-size:13px;color:var(--text);font-weight:600">标记为情侣双人专属回忆</span>
-                    </label>
-                </div>
 
                 <div class="form-group">
-                    <div class="form-label" id="label-title">旅行标题</div>
+                    <label class="form-label" id="label-title" for="input-title">旅行标题</label>
                     <input type="text" class="form-input" id="input-title" placeholder="给这次旅行起个名字">
                 </div>
 
                 <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-bottom:16px;">
                     <div class="form-group" style="margin-bottom:0;position:relative">
-                        <div class="form-label" id="label-location">旅行地点</div>
+                        <label class="form-label" id="label-location" for="input-location">旅行地点</label>
                         <input type="text" class="form-input" id="input-location" placeholder="搜索旅行地点" oninput="debounceSearch()">
                         <div class="search-results" id="search-results"></div>
                     </div>
                     <div class="form-group" style="margin-bottom:0;">
-                        <div class="form-label" id="label-date">日期</div>
+                        <label class="form-label" id="label-date" for="input-date">日期</label>
                         <input type="date" class="form-input" id="input-date">
                     </div>
                 </div>
 
                 <div id="group-food-extra" style="display:none;grid-template-columns:1fr 1fr;gap:12px;margin-bottom:16px;">
                     <div class="form-group" style="margin-bottom:0;" id="group-rating">
-                        <div class="form-label" id="label-rating">评分推荐</div>
+                        <label class="form-label" id="label-rating" for="input-rating">评分推荐</label>
                         <select class="form-select" id="input-rating">
                             <option value="5">5分 · 绝顶美味</option>
                             <option value="4">4分 · 值得推荐</option>
@@ -442,13 +381,13 @@
                         </select>
                     </div>
                     <div class="form-group" style="margin-bottom:0;" id="group-price">
-                        <div class="form-label" id="label-price">人均消费 (元)</div>
+                        <label class="form-label" id="label-price" for="input-price">人均消费 (元)</label>
                         <input type="number" class="form-input" id="input-price" placeholder="例如: 88">
                     </div>
                 </div>
 
                 <div class="form-group">
-                    <div class="form-label" id="label-desc">旅途心得与故事</div>
+                    <label class="form-label" id="label-desc" for="input-desc">旅途心得与故事</label>
                     <textarea class="form-textarea" id="input-desc" placeholder="写下这一刻的心情、路过的风景或是难忘的人事物..." style="min-height:80px;line-height:1.6;"></textarea>
                 </div>
             </div>
@@ -500,15 +439,15 @@
             </div>
             <div class="modal-body">
                 <div class="form-group">
-                    <div class="form-label">用户名</div>
+                    <label class="form-label" for="auth-username">用户名</label>
                     <input type="text" class="form-input" id="auth-username" placeholder="输入用户名（3-32个字符）" minlength="3" maxlength="32">
                 </div>
                 <div class="form-group">
-                    <div class="form-label">密码</div>
+                    <label class="form-label" for="auth-password">密码</label>
                     <input type="password" class="form-input" id="auth-password" placeholder="输入密码（至少6位）" minlength="6">
                 </div>
                 <div class="form-group" id="auth-confirm-group" style="display:none">
-                    <div class="form-label">确认密码</div>
+                    <label class="form-label" for="auth-confirm-password">确认密码</label>
                     <input type="password" class="form-input" id="auth-confirm-password" placeholder="再次输入密码" minlength="6">
                 </div>
                 <div id="auth-error" style="color:#EF4444;font-size:13px;margin-bottom:12px;display:none"></div>
@@ -522,9 +461,52 @@
         </div>
     </div>
 
+    <!-- Account Security Modal -->
+    <div class="modal-overlay" id="modal-account">
+        <div class="modal" style="max-width: 400px;">
+            <div class="modal-header">
+                <div class="modal-title">账号安全</div>
+                <button class="modal-close" aria-label="关闭" onclick="closeModal('account')">✕</button>
+            </div>
+            <div class="modal-body">
+                <form id="account-password-form" autocomplete="off" onsubmit="event.preventDefault();submitChangePassword()">
+                    <div class="form-group">
+                        <label class="form-label" for="account-current-password">当前密码</label>
+                        <input type="password" class="form-input" id="account-current-password" placeholder="输入当前密码" autocomplete="current-password">
+                    </div>
+                    <div class="form-group">
+                        <label class="form-label" for="account-new-password">新密码</label>
+                        <input type="password" class="form-input" id="account-new-password" placeholder="至少 8 个字符" minlength="8" autocomplete="new-password">
+                    </div>
+                    <div class="form-group">
+                        <label class="form-label" for="account-confirm-password">确认新密码</label>
+                        <input type="password" class="form-input" id="account-confirm-password" placeholder="再次输入新密码" minlength="8" autocomplete="new-password">
+                    </div>
+                    <div id="account-error" style="color:#EF4444;font-size:13px;margin-bottom:12px;display:none"></div>
+                    <button type="submit" class="btn btn-primary" style="width:100%" id="account-submit-btn">更新密码</button>
+                </form>
+                <div style="margin-top:20px;padding-top:16px;border-top:1px solid var(--border)">
+                    <div class="form-label">登录设备</div>
+                    <div style="font-size:12px;color:var(--text-muted);line-height:1.6;margin:4px 0 10px">修改密码后，其他设备上的登录会自动失效。也可以不改动密码，直接让所有设备下线（本设备保持登录）。</div>
+                    <button type="button" class="btn btn-ghost" style="width:100%" id="account-logout-all-btn" onclick="logoutAllDevices()">退出全部设备</button>
+                </div>
+            </div>
+        </div>
+    </div>
+
     <div class="toast" id="toast" role="status"></div>
 
     <script>
+        // 首屏记录加载期间先渲染骨架屏（init 完成后由 render() 清除）
+        (() => {
+            const photoGrid = document.getElementById('photo-grid');
+            if (photoGrid) {
+                photoGrid.innerHTML = Array.from({ length: 6 }, () =>
+                    '<div class="skeleton-card" aria-hidden="true"><div class="skeleton" style="aspect-ratio:4/3;border-radius:14px"></div></div>'
+                ).join('');
+            }
+        })();
+
         // ========== 安全防护与 XSS 转义 ==========
         function escapeHtml(str) {
             if (str === null || str === undefined) return '';
@@ -571,8 +553,7 @@
             const pillLabels = {
                 all: isEn ? 'All moments' : '全部足迹',
                 travel: isEn ? 'Travel' : '旅行探索',
-                food: isEn ? 'Food' : '美食寻味',
-                love: isEn ? 'Memories' : '专属回忆'
+                food: isEn ? 'Food' : '美食寻味'
             };
             Object.entries(pillLabels).forEach(([filter, label]) => {
                 const labelNode = document.querySelector(`.mode-pill[data-filter="${filter}"] span:last-child`);
@@ -596,7 +577,7 @@
             const toolLabels = {
                 'food-wheel': isEn ? 'Food Wheel' : '今天吃什么', nearby: isEn ? 'Nearby Eats' : '附近觅食',
                 'food-rank': isEn ? 'Food Ranking' : '城市美食榜', packing: isEn ? 'Packing List' : '行前清单',
-                replay: isEn ? 'Replay' : '轨迹回放', timeline: isEn ? 'Timeline' : '时光轨迹',
+                replay: isEn ? 'Map Replay' : '足迹回放', timeline: isEn ? 'Chronicle' : '岁月岁月时间线',
                 cities: isEn ? 'City Rank' : '城市排行', 'ai-story': isEn ? 'AI Story' : 'AI游记',
                 expense: isEn ? 'Expenses' : '花费账单', ingredients: isEn ? 'Ingredients' : '美食食材',
                 stats: isEn ? 'Footprint Report' : '足迹报告', export: isEn ? 'Export' : '数据导出'
@@ -691,7 +672,6 @@
             if (fab) fab.title = isEn ? 'Add Footprint' : '记录足迹';
 
             selectRecordType(selectedRecordType);
-            updateCoupleUI();
         }
 
         function updateModeNames() {
@@ -749,8 +729,8 @@
             travel: { icon:'', badge:'记录旅行的每一刻', title:'用<span class="hero-gradient">食光机</span>记录<br>你的旅行', desc:'记录每一次旅行，探索世界的美好', recordsTitle:'我的旅行', emptyIcon:'', emptyTitle:'还没有旅行记录', emptyDesc:'点击添加开始记录你的旅行', modalTitle:'添加旅行记录', labelTitle:'旅行标题', titlePlaceholder:'给这次旅行起个名字', labelLocation:'旅行地点', locationPlaceholder:'搜索旅行地点', stat1:'旅行', stat2:'地点', stat3:'照片', featuresTitle:'旅行功能',
                 features:[
                     {icon:'',name:'足迹地图',action:'map',highlight:true},
-                    {icon:'',name:'轨迹回放',action:'replay',highlight:true},
-                    {icon:'',name:'时间线',action:'timeline',highlight:true},
+                    {icon:'',name:'足迹回放',action:'replay',highlight:true},
+                    {icon:'',name:'岁月时间线',action:'timeline',highlight:true},
                     {icon:'',name:'统计报告',action:'stats'},
                     {icon:'',name:'旅行相册',action:'album'},
                     {icon:'',name:'数据导出',action:'export'},
@@ -759,7 +739,7 @@
             food: { icon:'', badge:'发现美食的每一刻', title:'用<span class="hero-gradient">味蕾</span>记录<br>你的美食', desc:'发现美食，留下味蕾记忆', recordsTitle:'我的美食', emptyIcon:'', emptyTitle:'还没有美食记录', emptyDesc:'点击添加开始记录美食', modalTitle:'添加美食记录', labelTitle:'美食名称', titlePlaceholder:'给这道美食起个名字', labelLocation:'餐厅地址', locationPlaceholder:'搜索餐厅地址', stat1:'美食', stat2:'餐厅', stat3:'照片', featuresTitle:'美食功能', showRating:true, showPrice:true,
                 features:[
                     {icon:'',name:'美食地图',action:'map',highlight:true},
-                    {icon:'',name:'时间线',action:'timeline',highlight:true},
+                    {icon:'',name:'岁月时间线',action:'timeline',highlight:true},
                     {icon:'',name:'美食相册',action:'album'},
                     {icon:'',name:'美食评分',action:'rating'},
                     {icon:'',name:'统计报告',action:'stats'},
@@ -768,7 +748,7 @@
             love: { icon:'', badge:'记录甜蜜的每一刻', title:'用<span class="hero-gradient">爱</span>记录<br>你们的故事', desc:'记录甜蜜时光，珍藏美好回忆', recordsTitle:'我们的回忆', emptyIcon:'', emptyTitle:'还没有甜蜜记录', emptyDesc:'点击添加开始记录故事', modalTitle:'添加甜蜜记录', labelTitle:'回忆标题', titlePlaceholder:'给这段回忆起个名字', labelLocation:'约会地点', locationPlaceholder:'搜索约会地点', stat1:'回忆', stat2:'地点', stat3:'照片', featuresTitle:'情侣功能',
                 features:[
                     {icon:'',name:'爱情地图',action:'map',highlight:true},
-                    {icon:'',name:'时间线',action:'timeline',highlight:true},
+                    {icon:'',name:'岁月时间线',action:'timeline',highlight:true},
                     {icon:'',name:'情侣相册',action:'album'},
                     {icon:'',name:'情侣日记',action:'diary'},
                     {icon:'',name:'恋爱统计',action:'stats'},
@@ -787,12 +767,22 @@
             records: JSON.parse(localStorage.getItem('footprint_data') || '[]'),
             mode: 'travel',
             filter: 'all',
-            coupleMode: !!(JSON.parse(localStorage.getItem('footprint_config') || '{}')).coupleMode,
             images: [],
             imageMeta: [],
             apiAvailable: false,
             guideStep: 0
         };
+
+        // 情侣空间功能已下线：清理遗留的本地键与配置
+        ['couple_mode', 'together_date', 'partner_name'].forEach(key => localStorage.removeItem(key));
+        try {
+            const legacyConfig = JSON.parse(localStorage.getItem('footprint_config') || '{}');
+            let configChanged = false;
+            ['coupleMode', 'togetherDate', 'partnerName'].forEach(key => {
+                if (key in legacyConfig) { delete legacyConfig[key]; configChanged = true; }
+            });
+            if (configChanged) localStorage.setItem('footprint_config', JSON.stringify(legacyConfig));
+        } catch (e) { /* 忽略损坏的本地配置 */ }
 
         // ========== Auth State ==========
         let authState = {
@@ -887,10 +877,7 @@
                     return;
                 }
 
-                authState.token = data.token;
-                authState.user = data.user;
-                localStorage.setItem('footprint_token', data.token);
-                localStorage.setItem('footprint_user', JSON.stringify(data.user));
+                persistSession(data.token, data.user);
 
                 updateAuthUI();
                 closeModal('auth');
@@ -910,6 +897,85 @@
             }
         }
 
+        // 登录态的唯一落盘点：登录/注册、改密、退出全部设备都经由这里刷新 Token
+        function persistSession(token, user) {
+            authState.token = token;
+            if (user) authState.user = user;
+            localStorage.setItem('footprint_token', token);
+            if (user) localStorage.setItem('footprint_user', JSON.stringify(user));
+            updateAuthUI();
+        }
+
+        // Token 版本变更（改密 / 退出全部设备）后旧媒体 Token 一并失效：先换新的再重绘，避免图片 401 闪烁
+        async function refreshMediaToken() {
+            _cachedMediaToken = null;
+            _cachedMediaTokenExpiresAt = 0;
+            _cachedMediaTokenPromise = null;
+            if (authState.token) await getMediaToken(true);
+            render();
+        }
+
+        async function submitChangePassword() {
+            const errorEl = document.getElementById('account-error');
+            const btn = document.getElementById('account-submit-btn');
+            const fail = msg => { errorEl.textContent = msg; errorEl.style.display = 'block'; };
+            if (!authState.token) { fail('请先登录'); return; }
+
+            const currentPassword = document.getElementById('account-current-password').value;
+            const newPassword = document.getElementById('account-new-password').value;
+            const confirmPassword = document.getElementById('account-confirm-password').value;
+            if (!currentPassword || !newPassword) { fail('请填写当前密码和新密码'); return; }
+            if (newPassword.length < 8) { fail('新密码长度不能少于 8 个字符'); return; }
+            if (newPassword !== confirmPassword) { fail('两次输入的新密码不一致'); return; }
+            if (newPassword === currentPassword) { fail('新密码不能与当前密码相同'); return; }
+
+            btn.disabled = true;
+            errorEl.style.display = 'none';
+            try {
+                const data = await apiFetch('/api/auth/change-password', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ currentPassword, newPassword })
+                });
+                // 服务端已递增 Token 版本，旧 Token 全部失效，换上仅发给当前会话的新 Token
+                persistSession(data.token);
+                closeModal('account');
+                toast(data.message || '密码已更新，其他设备需要重新登录');
+                await refreshMediaToken();
+            } catch (err) {
+                fail(err.isNetworkError ? '网络错误，请稍后再试' : (err.message || '操作失败'));
+            } finally {
+                btn.disabled = false;
+            }
+        }
+
+        async function logoutAllDevices() {
+            if (!authState.token) return;
+            const btn = document.getElementById('account-logout-all-btn');
+            const errorEl = document.getElementById('account-error');
+            const ok = (window.AppDialog) ? await AppDialog.confirm({
+                title: '退出全部设备',
+                message: '所有设备上的登录都会失效，本设备保持登录。确定继续吗？',
+                confirmText: '全部退出'
+            }) : confirm('确定退出全部设备吗？');
+            if (!ok) return;
+
+            btn.disabled = true;
+            errorEl.style.display = 'none';
+            try {
+                const data = await apiFetch('/api/auth/logout-all', { method: 'POST' });
+                persistSession(data.token);
+                closeModal('account');
+                toast(data.message || '已退出全部其他设备');
+                await refreshMediaToken();
+            } catch (err) {
+                errorEl.textContent = err.isNetworkError ? '网络错误，请稍后再试' : (err.message || '操作失败');
+                errorEl.style.display = 'block';
+            } finally {
+                btn.disabled = false;
+            }
+        }
+
         function logout() {
             authState.token = null;
             authState.user = null;
@@ -919,6 +985,22 @@
             setUserMenu(false);
             toast('已退出登录');
         }
+
+        // 网络恢复后自动补传离线变更，无需用户手动点同步
+        window.addEventListener('online', async () => {
+            if (!authState.token || !window.SyncEngine || !window.FootprintDB) return;
+            try {
+                if (!(await FootprintDB.getOutboxCount())) return;
+                const res = await SyncEngine.flushOutbox(apiFetch);
+                if (res.syncedCount > 0) {
+                    toast(`已同步 ${res.syncedCount} 项离线变更`);
+                    await loadRecords();
+                    render();
+                }
+            } catch (e) {
+                console.warn('[SyncEngine] 联网后同步失败:', e);
+            }
+        });
 
         function setUserMenu(open) {
             const dropdown = document.getElementById('user-dropdown');
@@ -944,79 +1026,9 @@
             }
         });
 
-        // ========== Love Mode - Together Days ==========
-        function getTogetherDays() {
-            const config = JSON.parse(localStorage.getItem('footprint_config') || '{}');
-            if (!config.togetherDate) return null;
-            const start = new Date(config.togetherDate);
-            const now = new Date();
-            const diff = Math.floor((now - start) / (1000 * 60 * 60 * 24));
-            return diff + 1; // Day 1 is the start date
-        }
 
-        async function setTogetherDate() {
-            const config = getConfig();
-            const current = config.togetherDate || new Date().toISOString().split('T')[0];
-            const date = (window.AppDialog) ? await AppDialog.prompt({
-                title: '设置相恋纪念日',
-                message: '记录你们相识相恋的浪漫起点，首页将实时计算相伴天数',
-                defaultValue: current,
-                type: 'date',
-                icon: '',
-                confirmText: '保存纪念日'
-            }) : prompt('设置在一起的日期 (YYYY-MM-DD)', current);
 
-            if (date && /^\d{4}-\d{2}-\d{2}$/.test(date)) {
-                config.togetherDate = date;
-                localStorage.setItem('together_date', date);
-                saveConfig(config);
-                await syncBackendConfig(config);
-                updateTogetherBanner();
-                toast('相恋纪念日已更新');
-            } else if (date !== null && date !== undefined && date !== '') {
-                toast('请输入正确的日期格式 (YYYY-MM-DD)');
-            }
-        }
 
-        function updateTogetherBanner() {
-            const banner = document.getElementById('together-banner');
-            if (!banner) return;
-
-            if (!state.coupleMode) {
-                banner.style.display = 'none';
-                return;
-            }
-
-            banner.style.display = 'flex';
-            const config = getConfig();
-            const partnerName = config.partnerName;
-            const labelEl = document.getElementById('together-label');
-            if (labelEl) {
-                labelEl.textContent = partnerName ? `与 ${partnerName} 在一起` : '我们已经在一起';
-            }
-
-            const days = getTogetherDays();
-            if (days !== null) {
-                document.getElementById('together-days').textContent = `第 ${days} 天`;
-                checkAnniversaries(days);
-            } else {
-                document.getElementById('together-days').textContent = '点击设置日期';
-            }
-        }
-
-        function checkAnniversaries(days) {
-            const milestones = [100, 200, 365, 500, 520, 730, 1000, 1314];
-            if (milestones.includes(days)) {
-                const years = Math.floor(days / 365);
-                const label = years > 0 ? `${years}周年` : `${days}天`;
-                setTimeout(() => {
-                    if (typeof confetti === 'function') {
-                        confetti({ particleCount: 80, spread: 80, origin: { y: 0.6 }, colors: ['#EC4899', '#F472B6', '#8B5CF6', '#F43F5E', '#FFFFFF'] });
-                    }
-                    toast(`恭喜！今天是你们在一起${label}纪念日！`);
-                }, 1500);
-            }
-        }
 
         // ========== Init ==========
         async function init() {
@@ -1024,13 +1036,13 @@
                 await FootprintDB.migrateFromLocalStorage();
             }
             loadTheme();
-            updateCoupleUI();
             applyMode();
             applyLang();
             initDragDrop();
-            setMapCollapsed(window.matchMedia('(max-width: 640px)').matches, false);
+            const savedMapFold = localStorage.getItem('footprint_map_collapsed');
+            setMapCollapsed(savedMapFold === '1' || (savedMapFold === null && window.matchMedia('(max-width: 640px)').matches), false);
             await loadRecords();
-            upgradeDemoAssets();
+
             render();
             updateDemoButtons();
             initMainMap();
@@ -1038,9 +1050,6 @@
             initParticles();
             applyModeSwitcherVisibility();
             updateAuthUI();
-            if (window.CouplePair) {
-                CouplePair.fetchStatus();
-            }
 
             if (!window.AppMotion) {
                 document.querySelectorAll('.modal-overlay[id^="modal-"]').forEach(overlay => {
@@ -1082,18 +1091,6 @@
         }
         function getConfig() { try { return JSON.parse(localStorage.getItem('footprint_config') || '{}'); } catch { return {}; } }
         function saveConfig(config) { localStorage.setItem('footprint_config', JSON.stringify(config)); }
-        async function syncBackendConfig(config) {
-            if (!authState.token) return;
-            try {
-                await apiFetch('/api/config', {
-                    method: 'POST',
-                    headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify(config)
-                });
-            } catch (e) {
-                console.log('Sync backend config skipped:', e.message);
-            }
-        }
         function getApiBase() {
             const config = getConfig();
             if (config.apiBase) return config.apiBase.replace(/\/$/, '');
@@ -1223,6 +1220,8 @@
 
             function renderContent(list) {
                 const failedCount = list.filter(i => i.status === 'failed').length;
+                const actionLabels = { create: '新增记录', update: '更新记录', delete: '删除记录', sync_feature: '扩展数据同步', add_expense: '新增费用', delete_expense: '删除费用' };
+                const featureNames = { travel_plans: '行程规划', wishes: '愿望清单', ingredients: '食材库', anniversaries: '纪念日', love_notes: '爱情笔记', date_plans: '约会计划', couple_tasks: '情侣任务', packing_list: '打包清单', love_capsules: '爱情胶囊', custom_foods: '自定义菜品' };
                 return `
                     <div style="display:flex;flex-direction:column;gap:12px;">
                         <div style="display:flex;justify-content:space-between;align-items:center;padding-bottom:8px;border-bottom:1px solid var(--border);">
@@ -1235,7 +1234,10 @@
                         <div style="max-height:360px;overflow-y:auto;display:flex;flex-direction:column;gap:10px;">
                             ${list.map(item => {
                                 const isFailed = item.status === 'failed';
-                                const title = item.payload?.title || item.payload?.id || '未命名记录';
+                                const title = item.payload?.title || item.payload?.id
+                                    || (item.action === 'sync_feature' && (featureNames[item.featureKey] || item.featureKey))
+                                    || (item.action === 'delete_expense' && `删除费用 · ${item.recordId}`)
+                                    || item.recordId || '未命名记录';
                                 const errMsg = item.lastError ? escapeHtml(item.lastError) : '发生冲突或请求失败';
                                 return `
                                     <div style="background:var(--bg-elevated);border:1px solid ${isFailed ? 'rgba(239,68,68,0.4)' : 'var(--border)'};border-radius:10px;padding:10px 14px;display:flex;align-items:center;gap:10px;">
@@ -1244,11 +1246,11 @@
                                             <div style="font-weight:600;font-size:14px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">
                                                 ${escapeHtml(title)}
                                                 <span style="font-size:11px;padding:2px 6px;border-radius:4px;background:var(--bg);color:var(--text-muted);margin-left:4px;">
-                                                    ${escapeHtml(item.action).toUpperCase()}
+                                                    ${escapeHtml(actionLabels[item.action] || item.action)}
                                                 </span>
                                             </div>
                                             <div style="font-size:12px;color:${isFailed ? '#EF4444' : 'var(--text-muted)'};margin-top:2px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">
-                                                ${isFailed ? `失败 (${item.retryCount || 0}次重试): ${errMsg}` : `等待同步中 (重试 ${item.retryCount || 0} 次)`}
+                                                ${isFailed ? `失败 (${item.retryCount || 0}次重试): ${errMsg}` : (item.lastError ? `最近错误: ${errMsg}` : `等待同步中 (重试 ${item.retryCount || 0} 次)`)}
                                             </div>
                                         </div>
                                         <div style="display:flex;gap:6px;">
@@ -1340,6 +1342,11 @@
         async function apiFetch(path, options = {}) {
             const authHeaders = getAuthHeaders();
             const mergedHeaders = { ...authHeaders, ...(options.headers || {}) };
+            // FormData 的 Content-Type（含 multipart boundary）必须由浏览器生成，不能沿用 JSON 头
+            if (typeof FormData !== 'undefined' && options.body instanceof FormData) {
+                delete mergedHeaders['Content-Type'];
+                delete mergedHeaders['content-type'];
+            }
             let response;
             try {
                 response = await fetch(apiUrl(path), { ...options, headers: mergedHeaders });
@@ -1368,7 +1375,8 @@
         async function loadRecords() {
             try {
                 // 1. 时序修正：若本地存在 pending 的 Outbox 队列，先 Push 到云端，防止云端旧数据覆盖离线新增或导致离线删除复活
-                if (window.SyncEngine && window.FootprintDB) {
+                // 未登录时不推送：队列保留在本地，登录后再同步
+                if (window.SyncEngine && window.FootprintDB && authState.token) {
                     const count = await FootprintDB.getOutboxCount();
                     if (count > 0) {
                         try {
@@ -1440,10 +1448,13 @@
                 const cloudConfig = await apiFetch('/api/config');
                 if (cloudConfig) {
                     const localConfig = getConfig();
-                    const merged = { ...localConfig, ...cloudConfig };
+                    const merged = { ...localConfig };
+                    for (const [key, value] of Object.entries(cloudConfig)) {
+                        // 服务端脱敏值不能覆盖本机真实配置（地图 Key 等）
+                        if (value === '***') continue;
+                        merged[key] = value;
+                    }
                     saveConfig(merged);
-                    state.coupleMode = !!merged.coupleMode;
-                    updateCoupleUI();
                     if (merged.layoutConfig) {
                         applyLayoutConfig(merged.layoutConfig);
                     }
@@ -1462,11 +1473,7 @@
             }
             // 品牌图标固定使用时间环 SVG；旧 logoEmoji 配置仅作兼容保留。
             if (layout.defaultFilter && !state.userSelectedFilter) {
-                if (layout.defaultFilter === 'love' && !state.coupleMode) {
-                    setFootprintFilter('all');
-                } else {
-                    setFootprintFilter(layout.defaultFilter);
-                }
+                setFootprintFilter(layout.defaultFilter);
             }
             if (layout.mapHeight) {
                 const mapEl = document.getElementById('footprint-map');
@@ -1732,65 +1739,12 @@
             }
         }
 
-        function updateCoupleUI() {
-            const btn = document.getElementById('couple-toggle-btn');
-            const pill = document.getElementById('couple-filter-pill');
-            const banner = document.getElementById('together-banner');
-            const tools = document.getElementById('couple-tools-section');
-            const tag = document.getElementById('group-couple-tag');
-            const coupleBadge = document.getElementById('couple-space-badge');
-            const logoIcon = document.getElementById('logo-icon');
 
-            if (state.coupleMode) {
-                document.body.classList.add('couple-mode-active');
-                if (btn) {
-                    btn.classList.add('active');
-                    btn.innerHTML = '<span class="couple-toggle-icon"></span><span class="couple-toggle-text">情侣模式 · 开启</span>';
-                }
-                if (pill) pill.style.display = 'inline-flex';
-                if (tools) tools.style.display = 'block';
-                if (tag) tag.style.display = 'block';
-                if (coupleBadge) coupleBadge.style.display = 'inline-flex';
-                if (logoIcon) logoIcon.style.display = 'block'; // 永远保留 SVG 品牌徽标
-                updateTogetherBanner();
-            } else {
-                document.body.classList.remove('couple-mode-active');
-                if (btn) {
-                    btn.classList.remove('active');
-                    btn.innerHTML = '<span class="couple-toggle-icon"></span><span class="couple-toggle-text">情侣模式</span>';
-                }
-                if (pill) pill.style.display = 'none';
-                if (banner) banner.style.display = 'none';
-                if (tools) tools.style.display = 'none';
-                if (tag) tag.style.display = 'none';
-                if (coupleBadge) coupleBadge.style.display = 'none';
-                if (logoIcon) logoIcon.style.display = 'block';
-                if (state.filter === 'love') {
-                    setFootprintFilter('all');
-                }
-            }
-        }
-
-        async function toggleCoupleMode() {
-            state.coupleMode = !state.coupleMode;
-            const config = getConfig();
-            config.coupleMode = state.coupleMode;
-            saveConfig(config);
-            await syncBackendConfig(config);
-            updateCoupleUI();
-            render();
-            initMainMap();
-            toast(state.coupleMode ? '情侣模式已开启' : '已恢复纯净足迹模式');
-        }
 
         function getFilteredRecords(filter = state.filter) {
             const query = (state.searchQuery || '').trim().toLowerCase();
             return state.records.filter(r => {
                 const isCoupleRecord = !!(r.is_couple || r.mode === 'love');
-                // If couple mode is disabled, hide couple-specific records
-                if (!state.coupleMode && isCoupleRecord) {
-                    return false;
-                }
                 if (filter === 'travel' && r.mode !== 'travel') return false;
                 if (filter === 'food' && r.mode !== 'food') return false;
                 if (filter === 'love' && !isCoupleRecord) return false;
@@ -1807,14 +1761,11 @@
         function applyMode() {
             const mode = state.filter && state.filter !== 'all' ? state.filter : 'food';
             document.documentElement.setAttribute('data-mode', mode);
-            updateCoupleUI();
         }
 
         function switchMode(mode) {
             // Forward compatibility if called
             if (mode === 'love') {
-                state.coupleMode = true;
-                updateCoupleUI();
                 setFootprintFilter('love');
             } else if (mode === 'food') {
                 setFootprintFilter('food');
@@ -1847,6 +1798,7 @@
         }
 
         function render() {
+            document.querySelectorAll('#photo-grid .skeleton-card').forEach(el => el.remove());
             const filtered = getFilteredRecords();
             renderHeroSpotlight(state.records);
             const locationSet = new Set(filtered.filter(r => r.location).map(r => r.location));
@@ -1917,7 +1869,7 @@
                     const isLove = !!(r.is_couple || r.mode === 'love');
                     const tagClass = r.mode === 'food' ? 'tag-food' : (r.mode === 'love' ? 'tag-love' : 'tag-travel');
                     const modeLabel = r.mode === 'food' ? (isEn ? 'Food' : '美食') : (r.mode === 'love' ? (isEn ? 'Memory' : '回忆') : (isEn ? 'Travel' : '旅行'));
-                    const coupleBadge = isEn ? 'Together' : '双人食光';
+                    const coupleBadge = isEn ? 'Shared moments' : '专属回忆';
                     const priceLabel = isEn ? `Avg ¥${r.price}` : `人均 ¥${r.price}`;
                     const hasPhotos = Boolean(r.images?.length);
                     const distance = window._sortByDistance && _recordDistanceText(r);
@@ -1987,7 +1939,7 @@
                 // 1 图单幅大卡
                 return `
                     <div class="photo-mosaic-wrap photo-mosaic-1">
-                        <img loading="lazy" decoding="async" onload="this.classList.add('is-loaded')" src="${resolveAssetUrl(list[0])}" alt="${safeTitle}" onerror="this.src='data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 400 300%22><rect fill=%22%231a1a24%22 width=%22400%22 height=%22300%22/><text x=%22200%22 y=%22150%22 fill=%22%23666%22 text-anchor=%22middle%22 font-size=%2216%22>No Image</text></svg>'">
+                        <img loading="lazy" decoding="async" onload="this.classList.add('is-loaded')" src="${escapeHtml(resolveAssetUrl(list[0]))}" alt="${safeTitle}" onerror="this.src='data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 400 300%22><rect fill=%22%231a1a24%22 width=%22400%22 height=%22300%22/><text x=%22200%22 y=%22150%22 fill=%22%23666%22 text-anchor=%22middle%22 font-size=%2216%22>No Image</text></svg>'">
                         <div class="photo-count-pill">1图</div>
                     </div>`;
             }
@@ -1999,14 +1951,14 @@
                     if (i < list.length) {
                         cells.push(`
                             <div class="photo-mosaic-cell">
-                                <img loading="lazy" decoding="async" onload="this.classList.add('is-loaded')" src="${resolveAssetUrl(list[i])}" alt="${safeTitle} - ${i+1}">
+                                <img loading="lazy" decoding="async" onload="this.classList.add('is-loaded')" src="${escapeHtml(resolveAssetUrl(list[i]))}" alt="${safeTitle} - ${i+1}">
                             </div>`);
                     } else {
                         // 未铺满时的模糊卡片占位：从已有照片中取景，配合磨砂毛玻璃与高光点缀，告别黑块
                         const blurSrc = resolveAssetUrl(list[i % list.length]);
                         cells.push(`
                             <div class="photo-mosaic-cell photo-mosaic-placeholder">
-                                <div class="photo-mosaic-placeholder-blur" style="background-image:url('${blurSrc}')"></div>
+                                <div class="photo-mosaic-placeholder-blur" style="background-image:url('${escapeHtml(blurSrc)}')"></div>
                                 <div class="photo-mosaic-placeholder-overlay"></div>
                                 <div class="photo-mosaic-placeholder-content">
                                     <span class="photo-mosaic-placeholder-icon"></span>
@@ -2028,7 +1980,7 @@
                 if (i < list.length && i < 9) {
                     cells9.push(`
                         <div class="photo-mosaic-cell">
-                            <img loading="lazy" decoding="async" onload="this.classList.add('is-loaded')" src="${resolveAssetUrl(list[i])}" alt="${safeTitle} - ${i+1}">
+                            <img loading="lazy" decoding="async" onload="this.classList.add('is-loaded')" src="${escapeHtml(resolveAssetUrl(list[i]))}" alt="${safeTitle} - ${i+1}">
                             ${(i === 8 && overflow > 0) ? `<div class="photo-mosaic-more-badge">+${overflow}</div>` : ''}
                         </div>`);
                 } else {
@@ -2036,7 +1988,7 @@
                     const blurSrc = resolveAssetUrl(list[i % list.length]);
                     cells9.push(`
                         <div class="photo-mosaic-cell photo-mosaic-placeholder">
-                            <div class="photo-mosaic-placeholder-blur" style="background-image:url('${blurSrc}')"></div>
+                            <div class="photo-mosaic-placeholder-blur" style="background-image:url('${escapeHtml(blurSrc)}')"></div>
                             <div class="photo-mosaic-placeholder-overlay"></div>
                             <div class="photo-mosaic-placeholder-content">
                                 <span class="photo-mosaic-placeholder-icon"></span>
@@ -2220,10 +2172,6 @@
                 { title: '一起自驾去山顶露营数星星', done: false }
             ]));
 
-            // 严格默认保持单人纯净足迹模式，不自动同步开启情侣模式
-            state.coupleMode = false;
-            updateCoupleUI();
-
             persistLocalRecords();
             localStorage.setItem('footprint_demo', '1');
             localStorage.setItem('footprint_demo_version', '4');
@@ -2236,8 +2184,6 @@
 
         function clearDemoData() {
             state.records = [];
-            state.coupleMode = false;
-            updateCoupleUI();
             localStorage.removeItem('footprint_data');
             localStorage.removeItem('footprint_demo');
             localStorage.setItem('footprint_user_cleared', '1');
@@ -2258,6 +2204,8 @@
             const isDemo = localStorage.getItem('footprint_demo') === '1' && state.records.length > 0;
             loadBtn.style.display = isDemo ? 'none' : '';
             clearBtn.style.display = isDemo ? '' : 'none';
+            const notice = document.getElementById('demo-notice');
+            if (notice) notice.style.display = isDemo ? '' : 'none';
         }
 
         // ========== Upload ==========
@@ -2518,7 +2466,7 @@
         function renderPreview() {
             document.getElementById('preview-grid').innerHTML = state.images.map((img,i) => `
                 <div class="preview-item">
-                    <img src="${resolveAssetUrl(img)}">
+                    <img src="${escapeHtml(resolveAssetUrl(img))}">
                     <button class="preview-remove" onclick="removeImage(${i})">✕</button>
                     ${i===0 ? '<span class="preview-badge">封面</span>' : ''}
                 </div>`).join('');
@@ -2626,12 +2574,11 @@
                 saveButton.textContent = currentLang === 'en' ? 'Saving…' : '保存中…';
             }
             const imageGps = firstLocatedImageMeta();
-            const isCoupleChecked = !!(state.coupleMode && document.getElementById('input-is-couple')?.checked);
             const existingRecord = state.editingId ? state.records.find(r => r.id === state.editingId) : null;
             const record = {
                 id: state.editingId || generateId(),
                 mode: selectedRecordType,
-                is_couple: isCoupleChecked,
+                is_couple: selectedRecordType === 'love',
                 title,
                 description: document.getElementById('input-desc').value.trim(),
                 location: document.getElementById('input-location').value.trim(),
@@ -2698,6 +2645,23 @@
             window._lat = null; window._lng = null;
         }
 
+        async function copyRecordSummary(id) {
+            const r = state.records.find(rec => rec.id === id);
+            if (!r) return;
+            const lines = [r.title || '未命名记录'];
+            const meta = [r.mode === 'food' ? '美食寻味' : (r.mode === 'love' ? '专属回忆' : '旅行探索'), r.location, r.date].filter(Boolean);
+            if (meta.length) lines.push(meta.join(' · '));
+            if (r.rating) lines.push(`评分 ${r.rating} 分`);
+            if (r.price) lines.push(`人均 ¥${r.price}`);
+            if (r.description) lines.push('', r.description);
+            try {
+                await navigator.clipboard.writeText(lines.join('\n'));
+                toast('摘要已复制');
+            } catch {
+                toast('复制失败，请手动选择文本');
+            }
+        }
+
         function viewRecord(id) {
             const r = state.records.find(r => r.id === id); if (!r) return;
             const isLove = !!(r.is_couple || r.mode === 'love');
@@ -2711,7 +2675,7 @@
                     </div>
                     ${images.map((img, idx) => `
                         <div style="position:relative;border-radius:12px;overflow:hidden;background:var(--bg-subtle);border:1px solid var(--border);">
-                            <img src="${resolveAssetUrl(img)}" alt="${escapeHtml(r.title)} - ${idx+1}" style="width:100%;max-height:460px;object-fit:contain;display:block;">
+                            <img src="${escapeHtml(resolveAssetUrl(img))}" alt="${escapeHtml(r.title)} - ${idx+1}" style="width:100%;max-height:460px;object-fit:contain;display:block;">
                             <div style="position:absolute;bottom:8px;right:10px;background:rgba(0,0,0,0.7);backdrop-filter:blur(6px);color:#fff;font-size:11px;font-weight:700;padding:2px 8px;border-radius:8px;font-family:var(--font-numeric);">
                                 ${idx + 1} / ${images.length}
                             </div>
@@ -2720,7 +2684,7 @@
                 </div>
             ` : (images.length === 1 ? `
                 <div style="margin-bottom:16px;border-radius:12px;overflow:hidden;border:1px solid var(--border);background:var(--bg-subtle);">
-                    <img src="${resolveAssetUrl(images[0])}" style="width:100%;max-height:380px;object-fit:contain;display:block;">
+                    <img src="${escapeHtml(resolveAssetUrl(images[0]))}" style="width:100%;max-height:380px;object-fit:contain;display:block;">
                 </div>
             ` : '');
 
@@ -2736,6 +2700,7 @@
                     ${r.price ? `<span style="color:var(--primary-strong);font-weight:700">人均¥${escapeHtml(r.price)}</span>` : ''}
                 </div>
                 <div style="display:flex;gap:10px;justify-content:flex-end">
+                    <button class="btn btn-ghost btn-sm" onclick="copyRecordSummary('${r.id}')">复制摘要</button>
                     <button class="btn btn-ghost btn-sm" onclick="closeModal('feature');openEditModal('${r.id}')">编辑</button>
                     <button class="btn btn-danger btn-sm" onclick="deleteRecord('${r.id}')">删除</button>
                 </div>
@@ -2799,14 +2764,10 @@
                 if (!state.editingId) {
                     document.getElementById('input-date').value = new Date().toISOString().split('T')[0];
                     selectRecordType(state.filter === 'food' ? 'food' : 'travel');
-                    if (document.getElementById('input-is-couple')) {
-                        document.getElementById('input-is-couple').checked = (state.filter === 'love');
-                    }
                 }
-                const tagEl = document.getElementById('group-couple-tag');
-                if (tagEl) tagEl.style.display = state.coupleMode ? 'block' : 'none';
             }
             if (type === 'guide') { state.guideStep = 0; renderGuideStep(); }
+            if (type === 'account') document.getElementById('account-error').style.display = 'none';
             if (window.AppMotion) AppMotion.setDialogState(overlay, true, { dismiss: () => closeModal(type) });
             else overlay.classList.add('active');
         }
@@ -2826,6 +2787,11 @@
                 state.editingId = null;
                 window._lat = null;
                 window._lng = null;
+            }
+            if (type === 'account') {
+                // 关闭即清空，避免密码留在 DOM 中
+                ['account-current-password', 'account-new-password', 'account-confirm-password']
+                    .forEach(id => { const input = document.getElementById(id); if (input) input.value = ''; });
             }
         }
 
@@ -2982,7 +2948,7 @@
                     // 按时间排序
                     const sorted = [...located].sort((a, b) => new Date(a.date || a.createdAt) - new Date(b.date || b.createdAt));
 
-                    showFeatureModal('轨迹回放', `
+                    showFeatureModal('足迹回放', `
                         <div style="margin-bottom:16px">
                             <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:12px">
                                 <div>
@@ -3036,11 +3002,7 @@
 
                     const months = Object.keys(grouped).sort().reverse();
 
-                    // Love mode: anniversary detection
-                    const togetherConfig = JSON.parse(localStorage.getItem('footprint_config') || '{}');
-                    const togetherDate = togetherConfig.togetherDate || localStorage.getItem('together_date');
-
-                    showFeatureModal('时光轨迹 · 岁月画卷', `
+                    showFeatureModal('岁月岁月时间线 · 时光画卷', `
                         <div style="margin-bottom: 16px; display: flex; justify-content: space-between; align-items: center; padding: 10px 14px; background: var(--bg-elevated); border: 1px solid var(--border); border-radius: 12px; font-size: 13px;">
                             <span>共记录 <strong>${sortedTimeline.length}</strong> 篇珍贵回忆 · 沉淀于 <strong>${months.length}</strong> 个月份</span>
                             <span style="color: var(--text-muted); font-size: 12px;">时光倒序</span>
@@ -3055,20 +3017,6 @@
                                     </div>
                                 </div>
                                 ${grouped[month].map(r => {
-                                    let anniversaryBadge = '';
-                                    if (togetherDate && (state.coupleMode || r.is_couple || r.mode === 'love') && r.date) {
-                                        const startDate = new Date(togetherDate);
-                                        const recordDate = new Date(r.date);
-                                        const dayNum = Math.floor((recordDate - startDate) / (1000 * 60 * 60 * 24)) + 1;
-                                        if (dayNum > 0) {
-                                            const milestones = [100, 200, 365, 500, 520, 730, 1000, 1314];
-                                            if (milestones.includes(dayNum)) {
-                                                const years = Math.floor(dayNum / 365);
-                                                const label = years > 0 ? `${years}周年纪念` : `第${dayNum}天纪念`;
-                                                anniversaryBadge = `<div class="anniversary-badge" style="margin-bottom:8px">相伴${label}</div>`;
-                                            }
-                                        }
-                                    }
                                     const dotClass = r.mode === 'food' ? 'dot-food' : (r.mode === 'love' ? 'dot-love' : '');
                                     const categoryLabel = r.mode === 'food' ? '美食寻味' : (r.mode === 'love' ? '专属回忆' : '旅行探索');
                                     const hasPhotos = r.images && r.images.length > 0;
@@ -3093,7 +3041,7 @@
                                         ${hasPhotos ? `
                                             <div class="timeline-gallery-row">
                                                 ${r.images.map((img, j) => `
-                                                    <img class="timeline-gallery-thumb" src="${resolveAssetUrl(img)}" alt="${escapeHtml(r.title)} - ${j+1}" onerror="this.style.display='none'">
+                                                    <img class="timeline-gallery-thumb" src="${escapeHtml(resolveAssetUrl(img))}" alt="${escapeHtml(r.title)} - ${j+1}" onerror="this.style.display='none'">
                                                 `).join('')}
                                             </div>
                                             <div style="font-size:11px;color:var(--text-muted);margin-top:6px;">
@@ -3219,7 +3167,7 @@
                     `);
                     break;
                 case 'album':
-                    showFeatureModal('相册', `<div style="display:grid;grid-template-columns:repeat(3,1fr);gap:10px">${filtered.filter(r=>r.images?.length).flatMap(r=>r.images.map(img=>`<img src="${resolveAssetUrl(img)}" style="width:100%;aspect-ratio:1;object-fit:cover;border-radius:10px">`)).join('')||'<p style="text-align:center;color:var(--text-muted);grid-column:3">暂无照片</p>'}</div>`);
+                    showFeatureModal('相册', `<div style="display:grid;grid-template-columns:repeat(3,1fr);gap:10px">${filtered.filter(r=>r.images?.length).flatMap(r=>r.images.map(img=>`<img src="${escapeHtml(resolveAssetUrl(img))}" style="width:100%;aspect-ratio:1;object-fit:cover;border-radius:10px">`)).join('')||'<p style="text-align:center;color:var(--text-muted);grid-column:3">暂无照片</p>'}</div>`);
                     break;
                 case 'plan':
                     const plans = JSON.parse(localStorage.getItem('travel_plans')||'[]');
@@ -3334,7 +3282,7 @@
                         <div style="background:var(--bg-elevated);border:1px solid var(--border);border-radius:var(--radius);padding:16px;margin-bottom:18px;">
                             <textarea class="form-textarea" id="love-note-input" placeholder="写下想对TA说的一句温柔的话、小确幸或是今天的甜蜜心事..." style="min-height:90px;line-height:1.6;"></textarea>
                             <div style="display:flex;justify-content:flex-end;margin-top:10px;">
-                                <button class="btn btn-primary" onclick="addLoveNote()" style="padding:8px 24px;font-weight:700;background:linear-gradient(135deg,#EC4899,#F43F5E);border:none;">留存这份温柔</button>
+                                <button class="btn btn-primary" onclick="addLoveNote()" style="padding:8px 24px;font-weight:700;background:var(--primary);border:none;">留存这份温柔</button>
                             </div>
                         </div>
                         <div style="display:flex;flex-direction:column;gap:12px;">
@@ -3398,7 +3346,7 @@
                                 <span>${percent}%</span>
                             </div>
                             <div style="height:6px;background:var(--border);border-radius:999px;overflow:hidden;">
-                                <div style="height:100%;width:${percent}%;background:linear-gradient(90deg,#EC4899,#F43F5E);border-radius:999px;transition:width 0.3s ease;"></div>
+                                <div style="height:100%;width:${percent}%;background:var(--primary);border-radius:999px;transition:width 0.3s ease;"></div>
                             </div>
                         </div>
                         <div style="display:flex;flex-direction:column;gap:8px;margin-bottom:18px;">
@@ -3867,13 +3815,8 @@
             state.imageMeta = [...(record.metadata?.images || [])];
             renderPreview();
 
-            // 设置类型与情侣标记
-            selectRecordType(record.mode === 'food' ? 'food' : 'travel');
-            if (document.getElementById('input-is-couple')) {
-                document.getElementById('input-is-couple').checked = !!(record.is_couple || record.mode === 'love');
-            }
-            const tagEl = document.getElementById('group-couple-tag');
-            if (tagEl) tagEl.style.display = state.coupleMode ? 'block' : 'none';
+            // 设置记录类型（love 记录保留为普通记录类型）
+            selectRecordType(record.mode === 'food' ? 'food' : record.mode === 'love' ? 'love' : 'travel');
 
             // 标记为编辑状态
             state.editingId = id;
@@ -3882,7 +3825,7 @@
             openModal('add');
         }
 
-        function setMapCollapsed(collapsed, refresh = true) {
+        function setMapCollapsed(collapsed, refresh = true, persist = false) {
             const mapSection = document.getElementById('main-map-section');
             const changed = mapSection.classList.contains('collapsed') !== collapsed;
             mapSection.classList.toggle('collapsed', collapsed);
@@ -3893,11 +3836,12 @@
                 : (collapsed ? '展开地图' : '收起地图');
             const icon = document.getElementById('map-fold-icon');
             if (window.AppIcons) icon.innerHTML = AppIcons.get(collapsed ? 'chevron-down' : 'chevron-up');
+            if (persist) localStorage.setItem('footprint_map_collapsed', collapsed ? '1' : '0');
             if (changed && !collapsed && refresh) initMainMap();
         }
 
         function toggleMapFold() {
-            setMapCollapsed(!document.getElementById('main-map-section').classList.contains('collapsed'));
+            setMapCollapsed(!document.getElementById('main-map-section').classList.contains('collapsed'), true, true);
         }
 
         function showMainMap() {
@@ -4003,8 +3947,22 @@
         // ========== Start ==========
         // ========== Service Worker Registration ==========
         if ('serviceWorker' in navigator) {
+            // sw.js 装好后立即接管页面（skipWaiting + clients.claim）。若页面原本由旧版 Worker 控制，
+            // 说明页面里的脚本和样式还是缓存里的旧版：刷新一次换上新版。
+            // 首次安装（此前没有控制器）不刷新；正在输入或有弹窗打开时不刷新，避免打断操作。
+            const hadController = !!navigator.serviceWorker.controller;
+            let refreshedForUpdate = false;
+            navigator.serviceWorker.addEventListener('controllerchange', () => {
+                if (!hadController || refreshedForUpdate || !navigator.serviceWorker.controller) return;
+                const active = document.activeElement;
+                const editing = active && (active.tagName === 'INPUT' || active.tagName === 'TEXTAREA' || active.isContentEditable);
+                if (editing || document.querySelector('.modal-overlay.active')) return;
+                refreshedForUpdate = true;
+                location.reload();
+            });
             window.addEventListener('load', () => {
-                navigator.serviceWorker.register('./sw.js')
+                // updateViaCache: 'none' 保证每次都向服务器核对 sw.js 本身是否有更新
+                navigator.serviceWorker.register('./sw.js', { updateViaCache: 'none' })
                     .then(registration => {
                         console.log('SW registered:', registration.scope);
                     })

@@ -1,0 +1,40 @@
+# Build context hygiene: never bake local data or secrets into the image
+.git/
+.github/
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+*.db
+*.sqlite
+*.sqlite3
+coverage/
+htmlcov/
+.pytest_cache/
+.pytest_temp/
+.coverage
+tmp/
+temp/
+output/
+tests/
+docs/
+miniapp/
+
+# Local runtime configuration and user data
+.env
+.env.*
+!.env.example
+backend/.jwt_secret
+.jwt_secret
+backend/runtime_config.json
+backend/runtime_secrets.json
+backend/uploads/
+data/
+logs/
+*.log
+
+# IDE / OS noise
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db

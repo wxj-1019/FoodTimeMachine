@@ -4,6 +4,10 @@
 """
 
 import os
+import json
+import base64
+import hashlib
+import hmac
 import secrets
 import functools
 from datetime import datetime, timedelta, timezone
@@ -67,13 +71,14 @@ def check_password(password: str, hashed: str) -> bool:
 
 # ========== Token 工具 ==========
 
-def generate_token(user_id: str, username: str) -> str:
+def generate_token(user_id: str, username: str, token_version: int = 0) -> str:
     """
     生成 JWT Token。
 
     Claims:
         - sub: 用户 ID
         - username: 用户名
+        - ver: 用户 Token 版本（修改密码/退出全部设备后递增，使旧 Token 失效）
         - exp: 过期时间
         - iat: 签发时间
     """
@@ -81,20 +86,26 @@ def generate_token(user_id: str, username: str) -> str:
     payload = {
         'sub': user_id,
         'username': username,
+        'ver': int(token_version or 0),
         'iat': now,
         'exp': now + timedelta(hours=EXPIRY_HOURS),
     }
     return jwt.encode(payload, SECRET_KEY, algorithm='HS256')
 
 
-def generate_media_token(user_id: str, username: str, expiry_minutes: int = 15, expiry_hours: float | None = None) -> str:
-    """生成仅用于媒体资源代理读取的短期受限 Token (scope: media，默认 15 分钟有效期，兼容旧 expiry_hours 参数)。"""
+def generate_media_token(user_id: str, username: str, expiry_minutes: int = 15, expiry_hours: float | None = None,
+                         token_version: int = 0) -> str:
+    """生成仅用于媒体资源代理读取的短期受限 Token (scope: media，默认 15 分钟有效期，兼容旧 expiry_hours 参数)。
+
+    同样携带签发时的 ver：修改密码 / 退出全部设备后，已签发的媒体 Token 一并失效。
+    """
     now = datetime.now(timezone.utc)
     delta = timedelta(hours=expiry_hours) if expiry_hours is not None else timedelta(minutes=expiry_minutes)
     payload = {
         'sub': user_id,
         'username': username,
         'scope': 'media',
+        'ver': int(token_version or 0),
         'iat': now,
         'exp': now + delta,
     }
@@ -162,10 +173,21 @@ def get_current_user(allow_query_token: bool = False) -> dict | None:
     if payload.get('scope') == 'media' and not allow_query_token:
         return None
 
+    # 版本撤销：修改密码 / 退出全部设备后旧 Token 立即失效。
+    # 历史签发的 Token 没有 ver 声明，视为版本 0；用户行不存在时保持旧行为。
+    try:
+        from backend.helpers import get_record_store
+        stored_user = get_record_store().get_user_by_id(payload.get('sub'))
+    except Exception:
+        stored_user = None
+    if stored_user is not None and int(stored_user.get('token_version') or 0) != int(payload.get('ver') or 0):
+        return None
+
     return {
         'user_id': payload.get('sub'),
         'username': payload.get('username'),
         'scope': payload.get('scope', 'master'),
+        'token_version': int(stored_user.get('token_version') or 0) if stored_user is not None else int(payload.get('ver') or 0),
     }
 
 
@@ -249,3 +271,40 @@ def require_admin(f):
         g.current_user = user
         return f(*args, **kwargs)
     return decorated
+
+
+# ========== 分享媒体签名令牌 ==========
+# 带密码的分享不再把密码放进图片 URL；后端签发短时效、绑定分享 token 的 HMAC 令牌。
+
+def _b64url_encode(data: bytes) -> str:
+    return base64.urlsafe_b64encode(data).rstrip(b'=').decode('ascii')
+
+
+def _b64url_decode(text: str) -> bytes:
+    return base64.urlsafe_b64decode(text + '=' * (-len(text) % 4))
+
+
+def _share_media_signature(body: str) -> str:
+    return _b64url_encode(hmac.new(SECRET_KEY.encode('utf-8'), body.encode('ascii'), hashlib.sha256).digest())
+
+
+def sign_share_media(share_token: str, expires_at: str) -> str:
+    """为带密码的分享签发媒体访问令牌（绑定 token，带过期时间）。"""
+    payload = json.dumps({'t': share_token, 'exp': expires_at}, sort_keys=True, separators=(',', ':'))
+    body = _b64url_encode(payload.encode('utf-8'))
+    return f'{body}.{_share_media_signature(body)}'
+
+
+def verify_share_media(share_token: str, signed: str) -> bool:
+    """校验媒体令牌：签名正确、token 匹配且未过期。"""
+    try:
+        body, signature = signed.split('.', 1)
+        if not hmac.compare_digest(_share_media_signature(body), signature):
+            return False
+        payload = json.loads(_b64url_decode(body))
+        if payload.get('t') != share_token:
+            return False
+        expires_at = payload.get('exp')
+        return bool(expires_at) and expires_at > datetime.now().isoformat()
+    except Exception:
+        return False

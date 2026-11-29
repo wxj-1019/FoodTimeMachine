@@ -4,6 +4,12 @@
  */
 
 const PackingListModule = {
+    esc(value) {
+        return String(value == null ? '' : value).replace(/[&<>"']/g, char => ({
+            '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
+        }[char]));
+    },
+
     defaultCategories: [
         {
             name: '🪪 证件资料',
@@ -169,8 +175,8 @@ const PackingListModule = {
                         已备齐 ${progress.checked} / ${progress.total} 件
                     </div>
                 </div>
-                <div style="height: 8px; background: rgba(255,255,255,0.08); border-radius: 999px; overflow: hidden;">
-                    <div style="height: 100%; width: ${progress.percent}%; background: linear-gradient(90deg, #10B981, #06B6D4); transition: width 0.3s;"></div>
+                <div style="height: 8px; background: var(--bg-subtle); border-radius: 999px; overflow: hidden;">
+                    <div style="height: 100%; width: ${progress.percent}%; background: var(--teal); transition: width 0.3s;"></div>
                 </div>
             </div>
 
@@ -180,7 +186,7 @@ const PackingListModule = {
                     <div style="background: var(--glass); border: 1px solid var(--border); border-radius: 12px; padding: 14px 16px;">
                         <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 10px;">
                             <div style="font-size: 14px; font-weight: 700; color: var(--text);">
-                                ${cat.name}
+                                ${PackingListModule.esc(cat.name)}
                             </div>
                             <button class="btn btn-sm btn-ghost" style="font-size: 11px; padding: 2px 8px;" onclick="PackingListModule.addNewItem(${cIdx})">
                                 ➕ 添加物品
@@ -190,7 +196,7 @@ const PackingListModule = {
                             ${cat.items.map((item, iIdx) => `
                                 <label style="display: flex; align-items: center; gap: 10px; cursor: pointer; user-select: none; font-size: 13px; color: ${item.checked ? 'var(--text-muted)' : 'var(--text)'}; text-decoration: ${item.checked ? 'line-through' : 'none'};">
                                     <input type="checkbox" ${item.checked ? 'checked' : ''} onchange="PackingListModule.toggleItem(${cIdx}, ${iIdx})" style="width: 16px; height: 16px; accent-color: #10B981;">
-                                    <span>${item.name}</span>
+                                    <span>${PackingListModule.esc(item.name)}</span>
                                 </label>
                             `).join('')}
                         </div>

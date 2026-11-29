@@ -22,35 +22,15 @@ ALLOWED_FEATURES = {
 }
 
 
-COUPLE_SHARED_KEYS = {'anniversaries', 'love_notes', 'date_plans', 'couple_tasks', 'wishes', 'love_capsules'}
-
-
-def _get_effective_owner(feature_key: str, user_id: str, store) -> str:
-    """如果用户已配对，且特性属于情侣特性，则使用情侣空间命名空间"""
-    if feature_key in COUPLE_SHARED_KEYS:
-        status = store.get_couple_status(user_id)
-        if status.get('paired') and status.get('couple_space_id'):
-            return status['couple_space_id']
-    return user_id
-
-
 @features_bp.route('/api/features', methods=['GET'])
 @login_required
 def get_all_features():
-    """获取当前用户的所有扩展特性数据，已配对则合并情侣空间共享数据"""
+    """获取当前用户的所有扩展特性数据"""
     store = get_record_store()
     owner_id = g.current_user['user_id']
-    features = store.get_user_features(owner_id)
-    status = store.get_couple_status(owner_id)
-    if status.get('paired') and status.get('couple_space_id'):
-        shared = store.get_user_features(status['couple_space_id'])
-        for k in COUPLE_SHARED_KEYS:
-            if k in shared:
-                features[k] = shared[k]
     return jsonify({
-        'features': features,
-        'owner_id': owner_id,
-        'couple_paired': bool(status.get('paired'))
+        'features': store.get_user_features(owner_id),
+        'owner_id': owner_id
     })
 
 
@@ -63,8 +43,7 @@ def get_single_feature(feature_key: str):
 
     store = get_record_store()
     user_id = g.current_user['user_id']
-    eff_owner = _get_effective_owner(feature_key, user_id, store)
-    features = store.get_user_features(eff_owner)
+    features = store.get_user_features(user_id)
     data = features.get(feature_key, [])
     return jsonify({
         'feature_key': feature_key,
@@ -88,8 +67,7 @@ def save_feature(feature_key: str):
 
     store = get_record_store()
     user_id = g.current_user['user_id']
-    eff_owner = _get_effective_owner(feature_key, user_id, store)
-    store.save_user_feature(eff_owner, feature_key, data)
+    store.save_user_feature(user_id, feature_key, data)
 
     return jsonify({
         'success': True,
@@ -107,8 +85,7 @@ def delete_feature(feature_key: str):
 
     store = get_record_store()
     user_id = g.current_user['user_id']
-    eff_owner = _get_effective_owner(feature_key, user_id, store)
-    store.delete_user_feature(eff_owner, feature_key)
+    store.delete_user_feature(user_id, feature_key)
 
     return jsonify({
         'success': True,

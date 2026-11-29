@@ -33,8 +33,7 @@ from backend.database import PostgresRecordStore  # noqa: E402
 
 FORMAT = 'foodtime-machine-browser-snapshot'
 BUSINESS_TABLES = (
-    'records', 'expenses', 'user_features', 'couple_invites',
-    'couple_spaces', 'media_assets', 'share_links',
+    'records', 'expenses', 'user_features', 'media_assets', 'share_links',
 )
 FEATURE_KEYS = (
     'travel_plans', 'wishes', 'ingredients', 'anniversaries', 'love_notes',
@@ -43,7 +42,6 @@ FEATURE_KEYS = (
 PREFERENCE_KEYS = {
     'footprint_config', 'footprint_theme', 'footprint_lang', 'footprint_demo',
     'footprint_guide_seen', 'footprint_user_cleared', 'theme', 'lang',
-    'couple_mode', 'together_date', 'partner_name',
 }
 MIME_EXTENSIONS = {
     'image/jpeg': 'jpg', 'image/jpg': 'jpg', 'image/png': 'png',
@@ -467,8 +465,6 @@ def _target_state(cursor, prepared: dict, owner: str) -> dict:
         'expenses': len(prepared['expenses']),
         'user_features': len(prepared['features']),
         'media_assets': len(prepared['media']) + len(prepared['existingMedia']),
-        'couple_invites': 0,
-        'couple_spaces': 0,
         'share_links': 0,
     }
     if stored_hash == prepared['snapshotHash'] and counts == expected:

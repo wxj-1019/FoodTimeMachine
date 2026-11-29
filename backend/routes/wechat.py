@@ -15,14 +15,8 @@ wechat_bp = Blueprint('wechat', __name__)
 
 
 def _is_mock_login_enabled(config: dict) -> bool:
-    """计算是否允许微信沙盒 Mock 登录（生产环境默认禁用，开发环境默认启用）。"""
-    is_prod = os.environ.get('FLASK_ENV') == 'production'
-    env_val = os.environ.get('WECHAT_MOCK_LOGIN')
-    if env_val is not None:
-        return env_val.lower() in ('true', '1', 'yes')
-    if 'wechatMockLogin' in config:
-        return bool(config['wechatMockLogin'])
-    return not is_prod
+    """是否允许微信沙盒 Mock 登录：默认关闭，只有显式设置 WECHAT_MOCK_LOGIN=true 才启用。"""
+    return os.environ.get('WECHAT_MOCK_LOGIN', '').lower() in ('true', '1', 'yes')
 
 
 @wechat_bp.route('/api/wechat/config', methods=['GET'])

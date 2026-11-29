@@ -47,7 +47,7 @@
 
 `GET /uploads/<filename>` 提供上传的图片，具备严格的 Owner 级访问控制：
 
-- **权限范围**: 仅允许图片上传者、包含该图片的足迹拥有者或情侣空间伴侣访问；未授权访问返回 `403 Forbidden`。
+- **权限范围**: 仅允许图片上传者或包含该图片的足迹拥有者访问；未授权访问返回 `403 Forbidden`。
 - **认证方式**:
   - `Authorization: Bearer <token>` 请求头（支持主凭证）；
   - `?token=<media_token>` 查询参数：**仅限使用受限短期的 media token**（通过 `GET /api/auth/media-token` 换取），主登录 JWT 禁止在 URL 中传递（直接拦截返回 `401 Unauthorized`），以防浏览器历史与服务端访问日志泄露主凭证。
@@ -146,17 +146,12 @@
 
 ### GET /api/health
 
-检查服务是否正常运行。无需认证，供容器探针与前端使用。
+检查服务是否正常运行。无需认证，供容器探针与前端使用。只返回状态，不暴露地图/存储/数据库类型；存储不可用时返回 `503` 与 `{"status": "error"}`。
 
 **响应示例:**
 ```json
 {
-    "status": "ok",
-    "timestamp": "2024-01-15T10:30:00.000Z",
-    "map_provider": "amap",
-    "map_configured": true,
-    "storage_provider": "local",
-    "db_type": "sqlite"
+    "status": "ok"
 }
 ```
 
@@ -460,7 +455,7 @@
 
 ### POST /api/config
 
-保存地图和云存储配置，用于后端地理编码、图片上传和云存储。
+保存地图和云存储配置，用于后端地理编码、图片上传和云存储。普通用户只能写入 `apiBase` 等个人偏好键，其余键仅管理员可写（响应中的 `ignored` 列出被忽略的键）。地图 Key 会下发给已登录用户（浏览器端加载地图所需），云存储/AI/微信等机密仍以 `***` 脱敏。
 
 **请求体示例:**
 ```json
@@ -481,7 +476,7 @@
     "message": "配置已保存",
     "config": {
         "mapProvider": "amap",
-        "amapKey": "***",
+        "amapKey": "your-amap-key",
         "storageProvider": "aliyun",
         "aliyunAccessKey": "***",
         "aliyunSecretKey": "***",
@@ -658,7 +653,7 @@
 - **ZIP 结构**:
   - `manifest.json`: 备份版本号、记录数、特性数与图片数元数据
   - `records.json`: 当前用户全部足迹记录明细
-  - `features.json`: 当前用户所有扩展特性与配置（情侣空间、愿望清单等）
+  - `features.json`: 当前用户所有扩展特性与配置（愿望清单、纪念日等）
   - `media/`: 本地图片实体文件，恢复时自动还原
 
 ### POST /api/admin/restore/full
@@ -781,82 +776,10 @@
 
 ---
 
-## 情侣空间与双人配对
-
-### POST /api/couple/invite
-生成一个有效期为 24 小时的 6 位浪漫配对邀请码。
-
-**请求头:** `Authorization: Bearer <token>`
-
-**响应 (200):**
-```json
-{
-    "code": "829104",
-    "expires_at": "2026-09-04T12:00:00"
-}
-```
-
-### POST /api/couple/pair
-输入对方生成的 6 位邀请码，建立双人浪漫配对空间。绑定后双方的情侣手账、纪念日、心愿单将自动双向同步。
-
-**请求头:** `Authorization: Bearer <token>`
-
-**请求体:**
-```json
-{
-    "code": "829104"
-}
-```
-
-**响应 (200):**
-```json
-{
-    "success": true,
-    "message": "配对成功！已进入双人专属空间",
-    "couple_space_id": "space_9b83f0d2",
-    "partner": {
-        "id": "user_partner_id",
-        "username": "小李"
-    }
-}
-```
-
-### GET /api/couple/status
-获取当前登录用户的情侣配对状态。
-
-**请求头:** `Authorization: Bearer <token>`
-
-**响应 (200):**
-```json
-{
-    "paired": true,
-    "couple_space_id": "space_9b83f0d2",
-    "partner": {
-        "id": "user_partner_id",
-        "username": "小李"
-    }
-}
-```
-
-### POST /api/couple/unbind
-解除当前情侣空间的绑定。
-
-**请求头:** `Authorization: Bearer <token>`
-
-**响应 (200):**
-```json
-{
-    "success": true,
-    "message": "已解除双人情侣空间绑定"
-}
-```
-
----
-
 ## 网页管理后台 (Admin CMS)
 
 ### GET /api/admin/overview
-获取系统全局健康度、记录数、存储模式与情侣模式状态。
+获取系统全局健康度、记录数与存储模式。
 
 **请求头:** `Authorization: Bearer <token>`
 
@@ -866,7 +789,6 @@
     "total_records": 48,
     "total_users": 2,
     "storage_type": "Local (本地持久化存储)",
-    "couple_mode": true
 }
 ```
 

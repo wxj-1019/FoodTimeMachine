@@ -69,6 +69,10 @@ class RecordStore:
     def get_expense_stats(self, owner_id: str = None) -> dict:
         raise NotImplementedError
 
+    def health(self) -> bool:
+        """廉价的存储连通性检查，供 /api/health 探针使用。"""
+        return True
+
     # ---- Users ----
     def create_user(self, user_id: str, username: str, password_hash: str, expires_at: str = None) -> dict:
         raise NotImplementedError
@@ -79,8 +83,24 @@ class RecordStore:
     def get_user_by_id(self, user_id: str) -> Optional[dict]:
         raise NotImplementedError
 
-    def claim_orphan_data(self, user_id: str) -> None:
-        """把无主（旧版本导入）的数据归给指定用户，仅在数据尚无属主时执行。"""
+    def update_user_password(self, user_id: str, password_hash: str) -> None:
+        """更新用户密码哈希（修改密码）。"""
+        raise NotImplementedError
+
+    def bump_token_version(self, user_id: str) -> int:
+        """递增用户 Token 版本，使旧 Token 失效；返回新版本号。"""
+        raise NotImplementedError
+
+    def claim_orphan_data(self, user_id: str) -> int:
+        """把无主（旧版本导入）的数据归给指定用户，返回归属的条数。"""
+        raise NotImplementedError
+
+    def count_media_assets(self, owner_id: str) -> int:
+        """统计某个用户已登记的媒体文件数量（上传配额用）。"""
+        raise NotImplementedError
+
+    def list_users(self) -> list:
+        """列出全部用户（按创建时间升序），用于维护任务与管理员判定。"""
         raise NotImplementedError
 
     # ---- User Features (Plans, Wishes, Notes, Anniversaries, etc.) ----
@@ -97,21 +117,6 @@ class RecordStore:
         raise NotImplementedError
 
     # ---- Couple Space Pairing ----
-    def create_couple_invite(self, owner_id: str, code: str, expires_at: str) -> dict:
-        raise NotImplementedError
-
-    def get_couple_invite(self, code: str) -> Optional[dict]:
-        raise NotImplementedError
-
-    def bind_couple_space(self, user_a_id: str, user_b_id: str, space_id: str) -> dict:
-        raise NotImplementedError
-
-    def get_couple_status(self, user_id: str) -> dict:
-        raise NotImplementedError
-
-    def unbind_couple_space(self, user_id: str) -> bool:
-        raise NotImplementedError
-
     # ---- Media Assets Ownership ----
     def register_media_asset(self, filename: str, owner_id: str) -> None:
         """登记媒体文件的属主。"""
@@ -339,6 +344,7 @@ class JsonRecordStore(RecordStore):
             'created_at': created_at,
             'expires_at': expires_at,
             'is_admin': is_admin,
+            'token_version': 0,
         }
         if not users:
             self.claim_orphan_data(user_id)
@@ -346,20 +352,45 @@ class JsonRecordStore(RecordStore):
         self._save_users(users)
         return user
 
+    @staticmethod
+    def _normalize_user(user):
+        if user is not None:
+            user.setdefault('token_version', 0)
+        return user
+
     def get_user_by_username(self, username: str) -> Optional[dict]:
-        return next((u for u in self._load_users() if u.get('username') == username), None)
+        return self._normalize_user(next((u for u in self._load_users() if u.get('username') == username), None))
 
     def get_user_by_id(self, user_id: str) -> Optional[dict]:
-        return next((u for u in self._load_users() if u.get('id') == user_id), None)
+        return self._normalize_user(next((u for u in self._load_users() if u.get('id') == user_id), None))
 
-    def claim_orphan_data(self, user_id: str) -> None:
-        """把无主（旧版本导入）的记录与费用归给第一个注册用户。"""
+    def update_user_password(self, user_id: str, password_hash: str) -> None:
+        users = self._load_users()
+        for user in users:
+            if user.get('id') == user_id:
+                user['password_hash'] = password_hash
+        self._save_users(users)
+
+    def bump_token_version(self, user_id: str) -> int:
+        users = self._load_users()
+        for user in users:
+            if user.get('id') == user_id:
+                user['token_version'] = int(user.get('token_version') or 0) + 1
+                self._save_users(users)
+                return user['token_version']
+        self._save_users(users)
+        return 0
+
+    def claim_orphan_data(self, user_id: str) -> int:
+        """把无主（旧版本导入）的记录与费用归给指定用户，返回归属条数。"""
+        claimed = 0
         records = self._load()
         changed = False
         for r in records:
             if not r.get('owner_id'):
                 r['owner_id'] = user_id
                 changed = True
+                claimed += 1
         if changed:
             self._save(records)
         expenses = self._load_expenses()
@@ -368,8 +399,13 @@ class JsonRecordStore(RecordStore):
             if not e.get('owner_id'):
                 e['owner_id'] = user_id
                 changed = True
+                claimed += 1
         if changed:
             self._save_expenses(expenses)
+        return claimed
+
+    def list_users(self) -> list:
+        return list(self._load_users())
 
     def _load_features(self) -> dict:
         if os.path.exists(self.features_file):
@@ -382,6 +418,16 @@ class JsonRecordStore(RecordStore):
 
     def _save_features(self, features: dict):
         _atomic_json_write(self.features_file, features)
+
+    def health(self) -> bool:
+        try:
+            return os.access(os.path.dirname(self.metadata_file) or '.', os.W_OK)
+        except OSError:
+            return False
+
+    def count_media_assets(self, owner_id: str) -> int:
+        assets = self._load_media_assets()
+        return sum(1 for meta in assets.values() if meta.get('owner_id') == owner_id)
 
     def get_user_features(self, owner_id: str) -> Dict[str, Any]:
         return self._load_features().get(owner_id, {})
@@ -396,36 +442,6 @@ class JsonRecordStore(RecordStore):
         if owner_id in features and feature_key in features[owner_id]:
             del features[owner_id][feature_key]
             self._save_features(features)
-
-    def _load_couple_invites(self) -> list:
-        invites_file = os.path.join(os.path.dirname(self.metadata_file), 'couple_invites.json')
-        if os.path.exists(invites_file):
-            try:
-                with open(invites_file, 'r', encoding='utf-8') as f:
-                    return json.load(f)
-            except Exception:
-                return []
-        return []
-
-    def _save_couple_invites(self, invites: list):
-        invites_file = os.path.join(os.path.dirname(self.metadata_file), 'couple_invites.json')
-        with open(invites_file, 'w', encoding='utf-8') as f:
-            json.dump(invites, f, ensure_ascii=False, indent=2)
-
-    def _load_couple_spaces(self) -> list:
-        spaces_file = os.path.join(os.path.dirname(self.metadata_file), 'couple_spaces.json')
-        if os.path.exists(spaces_file):
-            try:
-                with open(spaces_file, 'r', encoding='utf-8') as f:
-                    return json.load(f)
-            except Exception:
-                return []
-        return []
-
-    def _save_couple_spaces(self, spaces: list):
-        spaces_file = os.path.join(os.path.dirname(self.metadata_file), 'couple_spaces.json')
-        with open(spaces_file, 'w', encoding='utf-8') as f:
-            json.dump(spaces, f, ensure_ascii=False, indent=2)
 
     def _load_share_links(self) -> list:
         links_file = os.path.join(os.path.dirname(self.metadata_file), 'share_links.json')
@@ -482,82 +498,6 @@ class JsonRecordStore(RecordStore):
             self._save_share_links(links)
         return found
 
-    def create_couple_invite(self, owner_id: str, code: str, expires_at: str) -> dict:
-        invites = [i for i in self._load_couple_invites() if i.get('owner_id') != owner_id]
-        item = {
-            'code': code,
-            'owner_id': owner_id,
-            'created_at': datetime.now().isoformat(),
-            'expires_at': expires_at
-        }
-        invites.append(item)
-        self._save_couple_invites(invites)
-        return item
-
-    def get_couple_invite(self, code: str) -> Optional[dict]:
-        now = datetime.now().isoformat()
-        invites = self._load_couple_invites()
-        for i in invites:
-            if i.get('code') == code:
-                if i.get('expires_at') > now:
-                    return i
-                return None
-        return None
-
-    def bind_couple_space(self, user_a_id: str, user_b_id: str, space_id: str) -> dict:
-        spaces = self._load_couple_spaces()
-        space_item = {
-            'id': space_id,
-            'user_a_id': user_a_id,
-            'user_b_id': user_b_id,
-            'created_at': datetime.now().isoformat()
-        }
-        spaces.append(space_item)
-        self._save_couple_spaces(spaces)
-
-        # Update users
-        users = self._load_users()
-        for u in users:
-            if u.get('id') == user_a_id:
-                u['partner_id'] = user_b_id
-                u['couple_space_id'] = space_id
-            elif u.get('id') == user_b_id:
-                u['partner_id'] = user_a_id
-                u['couple_space_id'] = space_id
-        self._save_users(users)
-
-        # Remove invites
-        invites = [i for i in self._load_couple_invites() if i.get('owner_id') not in (user_a_id, user_b_id)]
-        self._save_couple_invites(invites)
-        return space_item
-
-    def get_couple_status(self, user_id: str) -> dict:
-        user = self.get_user_by_id(user_id)
-        if not user or not user.get('couple_space_id'):
-            return {'paired': False, 'couple_space_id': None, 'partner': None}
-        partner = self.get_user_by_id(user.get('partner_id')) if user.get('partner_id') else None
-        return {
-            'paired': True,
-            'couple_space_id': user.get('couple_space_id'),
-            'partner': {
-                'id': partner['id'],
-                'username': partner['username']
-            } if partner else None
-        }
-
-    def unbind_couple_space(self, user_id: str) -> bool:
-        user = self.get_user_by_id(user_id)
-        if not user or not user.get('couple_space_id'):
-            return False
-        partner_id = user.get('partner_id')
-        users = self._load_users()
-        for u in users:
-            if u.get('id') in (user_id, partner_id):
-                u['partner_id'] = ''
-                u['couple_space_id'] = ''
-        self._save_users(users)
-        return True
-
     def _get_media_assets_file(self) -> str:
         return os.path.join(os.path.dirname(self.metadata_file), 'media_assets.json')
 
@@ -591,27 +531,15 @@ class JsonRecordStore(RecordStore):
         filename = os.path.basename(filename)
         assets = self._load_media_assets()
         if filename in assets:
-            owner_id = assets[filename].get('owner_id')
-            if owner_id == user_id:
-                return True
-            status = self.get_couple_status(user_id)
-            if status.get('paired') and status.get('partner') and status['partner'].get('id') == owner_id:
-                return True
-            return False
+            return assets[filename].get('owner_id') == user_id
 
         users = self._load_users()
         if not users:
             return True
 
-        status = self.get_couple_status(user_id)
-        partner_id = status['partner'].get('id') if (status.get('paired') and status.get('partner')) else None
-        target_owners = {user_id}
-        if partner_id:
-            target_owners.add(partner_id)
-
         records = self._load_records()
         for r in records:
-            if r.get('owner_id') in target_owners:
+            if r.get('owner_id') == user_id:
                 images = r.get('images', [])
                 if any(filename in str(img) for img in images):
                     return True
@@ -651,6 +579,14 @@ class SQLiteRecordStore(RecordStore):
         if hasattr(self._local, 'conn') and self._local.conn:
             self._local.conn.close()
             self._local.conn = None
+
+    def health(self) -> bool:
+        try:
+            with self._connect() as conn:
+                conn.execute('SELECT 1').fetchone()
+            return True
+        except Exception:
+            return False
 
     # ---- Migration from old payload schema ----
     def _migrate_from_payload(self):
@@ -765,7 +701,7 @@ class SQLiteRecordStore(RecordStore):
         self._init_users_table()
         self._init_expenses_table()
         self._init_features_table()
-        self._init_couple_tables()
+        self._init_share_links_table()
 
     def _init_users_table(self):
         """Create users table for authentication."""
@@ -776,6 +712,7 @@ class SQLiteRecordStore(RecordStore):
                     username TEXT UNIQUE NOT NULL,
                     password_hash TEXT NOT NULL,
                     expires_at TEXT,
+                    token_version INTEGER NOT NULL DEFAULT 0,
                     created_at TEXT NOT NULL
                 )
             """)
@@ -805,6 +742,7 @@ class SQLiteRecordStore(RecordStore):
             self._ensure_column(conn, 'users', 'couple_space_id', "couple_space_id TEXT DEFAULT ''")
             admin_cols = [row[1] for row in conn.execute("PRAGMA table_info(users)").fetchall()]
             self._ensure_column(conn, 'users', 'is_admin', "is_admin INTEGER DEFAULT 0")
+            self._ensure_column(conn, 'users', 'token_version', "token_version INTEGER NOT NULL DEFAULT 0")
             if 'is_admin' not in admin_cols:
                 # 旧库首次引入 is_admin 列：回填最早注册用户为管理员，与新建库规则一致
                 conn.execute("""
@@ -828,25 +766,9 @@ class SQLiteRecordStore(RecordStore):
             """)
             conn.execute("CREATE INDEX IF NOT EXISTS idx_features_owner ON user_features(owner_id)")
 
-    def _init_couple_tables(self):
-        """Create couple invites and couple spaces table."""
+    def _init_share_links_table(self):
+        """Create share links table and finish record column migrations."""
         with self._connect() as conn:
-            conn.execute("""
-                CREATE TABLE IF NOT EXISTS couple_invites (
-                    code TEXT PRIMARY KEY,
-                    owner_id TEXT NOT NULL,
-                    created_at TEXT NOT NULL,
-                    expires_at TEXT NOT NULL
-                )
-            """)
-            conn.execute("""
-                CREATE TABLE IF NOT EXISTS couple_spaces (
-                    id TEXT PRIMARY KEY,
-                    user_a_id TEXT NOT NULL,
-                    user_b_id TEXT NOT NULL,
-                    created_at TEXT NOT NULL
-                )
-            """)
             conn.execute("""
                 CREATE TABLE IF NOT EXISTS media_assets (
                     filename TEXT PRIMARY KEY,
@@ -866,8 +788,7 @@ class SQLiteRecordStore(RecordStore):
                     expires_at TEXT
                 )
             """)
-            conn.execute("CREATE INDEX IF NOT EXISTS idx_couple_invites_owner ON couple_invites(owner_id)")
-            conn.execute("CREATE INDEX IF NOT EXISTS idx_couple_spaces_users ON couple_spaces(user_a_id, user_b_id)")
+            # 旧库迁移：为已存在的 records 表补充 revision 列
             self._ensure_column(conn, 'records', 'revision', "revision INTEGER DEFAULT 1")
 
     def _migrate_json_once(self):
@@ -924,6 +845,13 @@ class SQLiteRecordStore(RecordStore):
             with self._connect() as conn:
                 existing_row = conn.execute("SELECT * FROM records WHERE id = ?", (record['id'],)).fetchone()
                 if existing_row:
+                    stored_owner = existing_row['owner_id'] or ''
+                    if stored_owner and stored_owner != owner:
+                        # 跨用户 ID 冲突：与 PostgreSQL 行为对齐，返回冲突而不是覆盖他人记录
+                        conflict_rec = dict(record)
+                        conflict_rec['_conflict'] = True
+                        conflict_rec['_current_revision'] = existing_row['revision'] or 1
+                        return conflict_rec
                     existing = self._row_to_record(existing_row)
 
         expected_rev = record.get('revision')
@@ -981,14 +909,14 @@ class SQLiteRecordStore(RecordStore):
     def list(self, mode: str = None, owner_id: str = None) -> List[Dict[str, Any]]:
         with self._connect() as conn:
             if mode:
-                rows = conn.execute("SELECT * FROM records WHERE mode = ? AND (owner_id = ? OR owner_id = '') ORDER BY date DESC, created_at DESC", (mode, owner_id or '')).fetchall()
+                rows = conn.execute("SELECT * FROM records WHERE mode = ? AND owner_id = ? ORDER BY date DESC, created_at DESC", (mode, owner_id or '')).fetchall()
             else:
-                rows = conn.execute("SELECT * FROM records WHERE owner_id = ? OR owner_id = '' ORDER BY date DESC, created_at DESC", (owner_id or '',)).fetchall()
+                rows = conn.execute("SELECT * FROM records WHERE owner_id = ? ORDER BY date DESC, created_at DESC", (owner_id or '',)).fetchall()
         return [self._row_to_record(row) for row in rows]
 
     def get(self, record_id: str, owner_id: str = None) -> Optional[Dict[str, Any]]:
         with self._connect() as conn:
-            row = conn.execute("SELECT * FROM records WHERE id = ? AND (owner_id = ? OR owner_id = '')", (record_id, owner_id or '')).fetchone()
+            row = conn.execute("SELECT * FROM records WHERE id = ? AND owner_id = ?", (record_id, owner_id or '')).fetchone()
         return self._row_to_record(row) if row else None
 
     def create(self, record: Dict[str, Any], owner_id: str = None) -> Dict[str, Any]:
@@ -1012,12 +940,12 @@ class SQLiteRecordStore(RecordStore):
         with self._connect() as conn:
             if record_id:
                 rows = conn.execute(
-                    "SELECT * FROM expenses WHERE record_id = ? AND (owner_id = ? OR owner_id = '') ORDER BY date DESC, created_at DESC",
+                    "SELECT * FROM expenses WHERE record_id = ? AND owner_id = ? ORDER BY date DESC, created_at DESC",
                     (record_id, owner_id or '')
                 ).fetchall()
             else:
                 rows = conn.execute(
-                    "SELECT * FROM expenses WHERE owner_id = ? OR owner_id = '' ORDER BY date DESC, created_at DESC",
+                    "SELECT * FROM expenses WHERE owner_id = ? ORDER BY date DESC, created_at DESC",
                     (owner_id or '',)
                 ).fetchall()
         return [dict(row) for row in rows]
@@ -1046,7 +974,7 @@ class SQLiteRecordStore(RecordStore):
 
     def update_expense(self, expense_id: str, expense: dict, owner_id: str = None) -> Optional[dict]:
         with self._connect() as conn:
-            row = conn.execute("SELECT * FROM expenses WHERE id = ? AND (owner_id = ? OR owner_id = '')", (expense_id, owner_id or '')).fetchone()
+            row = conn.execute("SELECT * FROM expenses WHERE id = ? AND owner_id = ?", (expense_id, owner_id or '')).fetchone()
             if not row:
                 return None
             conn.execute("""
@@ -1074,18 +1002,18 @@ class SQLiteRecordStore(RecordStore):
 
     def _get_expense_by_id(self, expense_id: str, owner_id: str = None) -> Optional[dict]:
         with self._connect() as conn:
-            row = conn.execute("SELECT * FROM expenses WHERE id = ? AND (owner_id = ? OR owner_id = '')", (expense_id, owner_id or '')).fetchone()
+            row = conn.execute("SELECT * FROM expenses WHERE id = ? AND owner_id = ?", (expense_id, owner_id or '')).fetchone()
         return dict(row) if row else None
 
     def get_expense_stats(self, owner_id: str = None) -> dict:
         with self._connect() as conn:
-            total = conn.execute("SELECT COUNT(*), COALESCE(SUM(amount), 0) FROM expenses WHERE owner_id = ? OR owner_id = ''", (owner_id or '',)).fetchone()
+            total = conn.execute("SELECT COUNT(*), COALESCE(SUM(amount), 0) FROM expenses WHERE owner_id = ?", (owner_id or '',)).fetchone()
             by_category = conn.execute(
-                "SELECT category, COUNT(*), COALESCE(SUM(amount), 0) FROM expenses WHERE owner_id = ? OR owner_id = '' GROUP BY category ORDER BY SUM(amount) DESC",
+                "SELECT category, COUNT(*), COALESCE(SUM(amount), 0) FROM expenses WHERE owner_id = ? GROUP BY category ORDER BY SUM(amount) DESC",
                 (owner_id or '',)
             ).fetchall()
             by_mode = conn.execute(
-                "SELECT mode, COUNT(*), COALESCE(SUM(amount), 0) FROM expenses WHERE owner_id = ? OR owner_id = '' GROUP BY mode ORDER BY SUM(amount) DESC",
+                "SELECT mode, COUNT(*), COALESCE(SUM(amount), 0) FROM expenses WHERE owner_id = ? GROUP BY mode ORDER BY SUM(amount) DESC",
                 (owner_id or '',)
             ).fetchall()
         return {
@@ -1104,14 +1032,15 @@ class SQLiteRecordStore(RecordStore):
             # 首个注册用户或 ADMIN_USERNAMES 指定用户名为管理员
             is_admin = 1 if (count == 0 or username in _env_admin_usernames()) else 0
             conn.execute("""
-                INSERT INTO users (id, username, password_hash, expires_at, created_at, is_admin)
-                VALUES (?, ?, ?, ?, ?, ?)
+                INSERT INTO users (id, username, password_hash, expires_at, created_at, is_admin, token_version)
+                VALUES (?, ?, ?, ?, ?, ?, 0)
             """, (user_id, username, password_hash, expires_at, created_at, is_admin))
             if count == 0:
                 conn.execute("UPDATE records SET owner_id = ? WHERE owner_id = '' OR owner_id IS NULL", (user_id,))
                 conn.execute("UPDATE expenses SET owner_id = ? WHERE owner_id = '' OR owner_id IS NULL", (user_id,))
         return {'id': user_id, 'username': username, 'password_hash': password_hash,
-                'expires_at': expires_at, 'created_at': created_at, 'is_admin': is_admin}
+                'expires_at': expires_at, 'created_at': created_at, 'is_admin': is_admin,
+                'token_version': 0}
 
     def get_user_by_username(self, username: str) -> Optional[dict]:
         with self._connect() as conn:
@@ -1123,10 +1052,35 @@ class SQLiteRecordStore(RecordStore):
             row = conn.execute("SELECT * FROM users WHERE id = ?", (user_id,)).fetchone()
         return dict(row) if row else None
 
-    def claim_orphan_data(self, user_id: str) -> None:
+    def update_user_password(self, user_id: str, password_hash: str) -> None:
         with self._connect() as conn:
-            conn.execute("UPDATE records SET owner_id = ? WHERE owner_id = '' OR owner_id IS NULL", (user_id,))
-            conn.execute("UPDATE expenses SET owner_id = ? WHERE owner_id = '' OR owner_id IS NULL", (user_id,))
+            conn.execute("UPDATE users SET password_hash = ? WHERE id = ?", (password_hash, user_id))
+
+    def bump_token_version(self, user_id: str) -> int:
+        with self._connect() as conn:
+            conn.execute("UPDATE users SET token_version = COALESCE(token_version, 0) + 1 WHERE id = ?", (user_id,))
+            row = conn.execute("SELECT token_version FROM users WHERE id = ?", (user_id,)).fetchone()
+            return int(row['token_version']) if row else 0
+
+    def claim_orphan_data(self, user_id: str) -> int:
+        with self._connect() as conn:
+            records_n = conn.execute(
+                "UPDATE records SET owner_id = ? WHERE owner_id = '' OR owner_id IS NULL", (user_id,)
+            ).rowcount
+            expenses_n = conn.execute(
+                "UPDATE expenses SET owner_id = ? WHERE owner_id = '' OR owner_id IS NULL", (user_id,)
+            ).rowcount
+        return int(records_n or 0) + int(expenses_n or 0)
+
+    def list_users(self) -> list:
+        with self._connect() as conn:
+            rows = conn.execute("SELECT * FROM users ORDER BY created_at ASC, id ASC").fetchall()
+        return [dict(row) for row in rows]
+
+    def count_media_assets(self, owner_id: str) -> int:
+        with self._connect() as conn:
+            row = conn.execute("SELECT COUNT(*) FROM media_assets WHERE owner_id = ?", (owner_id,)).fetchone()
+        return int(row[0]) if row else 0
 
     # ---- User Features ----
     def get_user_features(self, owner_id: str) -> Dict[str, Any]:
@@ -1166,17 +1120,6 @@ class SQLiteRecordStore(RecordStore):
             conn.commit()
 
     # ---- Couple Space Pairing ----
-    def create_couple_invite(self, owner_id: str, code: str, expires_at: str) -> dict:
-        now = datetime.now().isoformat()
-        with self._connect() as conn:
-            conn.execute("DELETE FROM couple_invites WHERE owner_id = ?", (owner_id,))
-            conn.execute("""
-                INSERT INTO couple_invites (code, owner_id, created_at, expires_at)
-                VALUES (?, ?, ?, ?)
-            """, (code, owner_id, now, expires_at))
-            conn.commit()
-        return {'code': code, 'owner_id': owner_id, 'created_at': now, 'expires_at': expires_at}
-
     # ---- Share Links (只读分享) ----
     def create_share_link(self, owner_id: str, token: str, mode_filter: str = 'all',
                           high_score_only: bool = False, password_hash: str = None,
@@ -1218,64 +1161,6 @@ class SQLiteRecordStore(RecordStore):
             conn.commit()
             return cur.rowcount > 0
 
-    def get_couple_invite(self, code: str) -> Optional[dict]:
-        now = datetime.now().isoformat()
-        with self._connect() as conn:
-            row = conn.execute("SELECT * FROM couple_invites WHERE code = ?", (code,)).fetchone()
-            if not row:
-                return None
-            item = dict(row)
-            if item.get('expires_at') and item['expires_at'] < now:
-                conn.execute("DELETE FROM couple_invites WHERE code = ?", (code,))
-                conn.commit()
-                return None
-            return item
-
-    def bind_couple_space(self, user_a_id: str, user_b_id: str, space_id: str) -> dict:
-        now = datetime.now().isoformat()
-        with self._connect() as conn:
-            conn.execute("""
-                INSERT INTO couple_spaces (id, user_a_id, user_b_id, created_at)
-                VALUES (?, ?, ?, ?)
-            """, (space_id, user_a_id, user_b_id, now))
-            conn.execute("UPDATE users SET partner_id = ?, couple_space_id = ? WHERE id = ?", (user_b_id, space_id, user_a_id))
-            conn.execute("UPDATE users SET partner_id = ?, couple_space_id = ? WHERE id = ?", (user_a_id, space_id, user_b_id))
-            conn.execute("DELETE FROM couple_invites WHERE owner_id IN (?, ?)", (user_a_id, user_b_id))
-            conn.commit()
-        return {'id': space_id, 'user_a_id': user_a_id, 'user_b_id': user_b_id, 'created_at': now}
-
-    def get_couple_status(self, user_id: str) -> dict:
-        with self._connect() as conn:
-            row = conn.execute("SELECT * FROM users WHERE id = ?", (user_id,)).fetchone()
-            if not row:
-                return {'paired': False, 'couple_space_id': None, 'partner': None}
-            u = dict(row)
-            couple_space_id = u.get('couple_space_id')
-            partner_id = u.get('partner_id')
-            if not couple_space_id or not partner_id:
-                return {'paired': False, 'couple_space_id': None, 'partner': None}
-
-            p_row = conn.execute("SELECT id, username FROM users WHERE id = ?", (partner_id,)).fetchone()
-            partner = dict(p_row) if p_row else None
-            return {
-                'paired': True,
-                'couple_space_id': couple_space_id,
-                'partner': partner
-            }
-
-    def unbind_couple_space(self, user_id: str) -> bool:
-        with self._connect() as conn:
-            row = conn.execute("SELECT partner_id, couple_space_id FROM users WHERE id = ?", (user_id,)).fetchone()
-            if not row:
-                return False
-            u = dict(row)
-            partner_id = u.get('partner_id')
-            conn.execute("UPDATE users SET partner_id = '', couple_space_id = '' WHERE id = ?", (user_id,))
-            if partner_id:
-                conn.execute("UPDATE users SET partner_id = '', couple_space_id = '' WHERE id = ?", (partner_id,))
-            conn.commit()
-            return True
-
     def register_media_asset(self, filename: str, owner_id: str) -> None:
         if not filename or not owner_id:
             return
@@ -1294,28 +1179,17 @@ class SQLiteRecordStore(RecordStore):
         with self._connect() as conn:
             row = conn.execute("SELECT owner_id FROM media_assets WHERE filename = ?", (filename,)).fetchone()
             if row:
-                owner_id = row['owner_id']
-                if owner_id == user_id:
-                    return True
-                status = self.get_couple_status(user_id)
-                if status.get('paired') and status.get('partner') and status['partner'].get('id') == owner_id:
-                    return True
-                return False
+                return row['owner_id'] == user_id
 
             user_count = conn.execute("SELECT COUNT(*) FROM users").fetchone()[0]
             if user_count == 0:
                 return True
 
-            status = self.get_couple_status(user_id)
-            partner_id = status['partner'].get('id') if (status.get('paired') and status.get('partner')) else None
-            target_ids = [user_id]
-            if partner_id:
-                target_ids.append(partner_id)
-
             pattern = f"%{filename}%"
-            placeholders = ','.join(['?'] * len(target_ids))
-            query = f"SELECT id FROM records WHERE owner_id IN ({placeholders}) AND (images LIKE ? OR metadata LIKE ?)"
-            match = conn.execute(query, target_ids + [pattern, pattern]).fetchone()
+            match = conn.execute(
+                "SELECT id FROM records WHERE owner_id = ? AND (images LIKE ? OR metadata LIKE ?)",
+                (user_id, pattern, pattern),
+            ).fetchone()
             return match is not None
 
 
@@ -1330,7 +1204,7 @@ class PostgresRecordStore(RecordStore):
     """
     _USER_COLUMNS = """
         id, username, password_hash, expires_at, partner_id, couple_space_id,
-        is_admin, created_at
+        is_admin, token_version, created_at
     """
     _EXPENSE_COLUMNS = """
         id, record_id, mode, category, amount, currency, description, date,
@@ -1343,12 +1217,11 @@ class PostgresRecordStore(RecordStore):
 
     def __init__(self, config: Dict[str, Any]):
         self.config = config
+        self._pool = None
         self._init_tables()
 
-    def _connect(self):
-        import psycopg2
+    def _connection_options(self):
         from psycopg2.extras import RealDictCursor
-
         options = {
             'host': self.config['host'],
             'port': self.config['port'],
@@ -1358,21 +1231,60 @@ class PostgresRecordStore(RecordStore):
             'connect_timeout': int(self.config.get('connect_timeout', 10)),
             'application_name': 'foodtime-machine',
             'cursor_factory': RealDictCursor,
+            # 长连接由 TCP keepalive 尽早发现被中间设备回收
+            'keepalives': 1,
+            'keepalives_idle': 30,
+            'keepalives_interval': 10,
+            'keepalives_count': 3,
         }
         if self.config.get('sslmode'):
             options['sslmode'] = self.config['sslmode']
-        return psycopg2.connect(**options)
+        return options
+
+    def _get_pool(self):
+        """线程安全连接池：跨请求复用连接，避免每次查询重新握手（本地约 30ms/次）。"""
+        if self._pool is None:
+            from psycopg2 import pool as pg_pool
+            self._pool = pg_pool.ThreadedConnectionPool(1, 8, **self._connection_options())
+        return self._pool
+
+    def _connect(self):
+        import psycopg2
+        return psycopg2.connect(**self._connection_options())
+
+    def close(self):
+        """关闭连接池中的所有连接（供进程退出/缓存淘汰时调用）。"""
+        if self._pool is not None:
+            try:
+                self._pool.closeall()
+            except Exception:
+                pass
+            self._pool = None
+
+    def health(self) -> bool:
+        try:
+            with self._connection() as cursor:
+                cursor.execute('SELECT 1')
+                cursor.fetchone()
+            return True
+        except Exception:
+            return False
 
     @contextmanager
     def _connection(self):
-        """提交/回滚后始终关闭连接，避免 psycopg2 上下文管理器只管事务不管连接。"""
-        conn = self._connect()
+        """从连接池借出连接：事务提交/回滚后归还；连接级错误则丢弃重建。"""
+        import psycopg2
+        pool = self._get_pool()
+        conn = pool.getconn()
         try:
             with conn:
                 with conn.cursor() as cursor:
                     yield cursor
-        finally:
-            conn.close()
+        except (psycopg2.OperationalError, psycopg2.InterfaceError):
+            pool.putconn(conn, close=True)
+            raise
+        else:
+            pool.putconn(conn)
 
     @staticmethod
     def _iso(value):
@@ -1441,7 +1353,6 @@ class PostgresRecordStore(RecordStore):
         for column, definition in columns:
             self._ensure_column(cursor, 'records', column, definition)
 
-    # ---- Migration from old payload schema ----
     def _migrate_from_payload(self, cursor) -> None:
         """原地展开旧 payload 列；任何异常都会回滚整次 schema 初始化。"""
         from psycopg2.extras import Json
@@ -1490,6 +1401,7 @@ class PostgresRecordStore(RecordStore):
         cursor.execute('ALTER TABLE records DROP COLUMN payload')
 
     # ---- Table initialization ----
+
     def _init_tables(self):
         with self._connection() as cursor:
             # 多 worker 同时启动时，串行执行兼容迁移；锁随事务结束自动释放。
@@ -1526,6 +1438,7 @@ class PostgresRecordStore(RecordStore):
                     partner_id TEXT NOT NULL DEFAULT '',
                     couple_space_id TEXT NOT NULL DEFAULT '',
                     is_admin INTEGER NOT NULL DEFAULT 0,
+                    token_version INTEGER NOT NULL DEFAULT 0,
                     created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
                 )
             """)
@@ -1555,22 +1468,6 @@ class PostgresRecordStore(RecordStore):
                 )
             """)
             cursor.execute("""
-                CREATE TABLE IF NOT EXISTS couple_invites (
-                    code TEXT PRIMARY KEY,
-                    owner_id TEXT NOT NULL,
-                    created_at TEXT NOT NULL,
-                    expires_at TEXT NOT NULL
-                )
-            """)
-            cursor.execute("""
-                CREATE TABLE IF NOT EXISTS couple_spaces (
-                    id TEXT PRIMARY KEY,
-                    user_a_id TEXT NOT NULL,
-                    user_b_id TEXT NOT NULL,
-                    created_at TEXT NOT NULL
-                )
-            """)
-            cursor.execute("""
                 CREATE TABLE IF NOT EXISTS media_assets (
                     filename TEXT PRIMARY KEY,
                     owner_id TEXT NOT NULL,
@@ -1595,6 +1492,7 @@ class PostgresRecordStore(RecordStore):
             self._ensure_column(cursor, 'users', 'partner_id', "TEXT NOT NULL DEFAULT ''")
             self._ensure_column(cursor, 'users', 'couple_space_id', "TEXT NOT NULL DEFAULT ''")
             admin_added = self._ensure_column(cursor, 'users', 'is_admin', 'INTEGER NOT NULL DEFAULT 0')
+            self._ensure_column(cursor, 'users', 'token_version', 'INTEGER NOT NULL DEFAULT 0')
             if admin_added:
                 cursor.execute("""
                     UPDATE users SET is_admin = 1
@@ -1611,8 +1509,6 @@ class PostgresRecordStore(RecordStore):
                 'CREATE INDEX IF NOT EXISTS idx_records_owner_date ON records(owner_id, date DESC, created_at DESC)',
                 'CREATE INDEX IF NOT EXISTS idx_expenses_owner_date ON expenses(owner_id, date DESC, created_at DESC)',
                 'CREATE INDEX IF NOT EXISTS idx_features_owner ON user_features(owner_id)',
-                'CREATE INDEX IF NOT EXISTS idx_couple_invites_owner ON couple_invites(owner_id)',
-                'CREATE INDEX IF NOT EXISTS idx_couple_spaces_users ON couple_spaces(user_a_id, user_b_id)',
                 'CREATE INDEX IF NOT EXISTS idx_media_assets_owner ON media_assets(owner_id)',
                 'CREATE INDEX IF NOT EXISTS idx_share_links_owner ON share_links(owner_id, revoked, created_at DESC)',
             ):
@@ -1735,8 +1631,8 @@ class PostgresRecordStore(RecordStore):
     # ---- CRUD ----
     def list(self, mode: str = None, owner_id: str = None) -> List[Dict[str, Any]]:
         owner = owner_id or ''
-        query = f'SELECT {self._RECORD_COLUMNS} FROM records WHERE (owner_id = %s OR owner_id = %s)'
-        params = [owner, '']
+        query = f'SELECT {self._RECORD_COLUMNS} FROM records WHERE owner_id = %s'
+        params = [owner]
         if mode:
             query += ' AND mode = %s'
             params.append(mode)
@@ -1750,8 +1646,8 @@ class PostgresRecordStore(RecordStore):
         with self._connection() as cursor:
             cursor.execute(
                 f'SELECT {self._RECORD_COLUMNS} FROM records '
-                'WHERE id = %s AND (owner_id = %s OR owner_id = %s)',
-                (record_id, owner_id or '', ''),
+                'WHERE id = %s AND owner_id = %s',
+                (record_id, owner_id or ''),
             )
             row = cursor.fetchone()
         return self._row_to_record(row) if row else None
@@ -1769,15 +1665,15 @@ class PostgresRecordStore(RecordStore):
         with self._connection() as cursor:
             cursor.execute(
                 f'SELECT {self._RECORD_COLUMNS} FROM records '
-                'WHERE id = %s AND (owner_id = %s OR owner_id = %s) FOR UPDATE',
-                (record_id, owner_id or '', ''),
+                'WHERE id = %s AND owner_id = %s FOR UPDATE',
+                (record_id, owner_id or ''),
             )
             row = cursor.fetchone()
             if not row:
                 return None
             cursor.execute(
-                'DELETE FROM records WHERE id = %s AND (owner_id = %s OR owner_id = %s)',
-                (record_id, owner_id or '', ''),
+                'DELETE FROM records WHERE id = %s AND owner_id = %s',
+                (record_id, owner_id or ''),
             )
         return self._row_to_record(row)
 
@@ -1799,9 +1695,9 @@ class PostgresRecordStore(RecordStore):
     def list_expenses(self, record_id: str = None, owner_id: str = None) -> list:
         query = (
             f'SELECT {self._EXPENSE_COLUMNS} FROM expenses '
-            'WHERE (owner_id = %s OR owner_id = %s)'
+            'WHERE owner_id = %s'
         )
-        params = [owner_id or '', '']
+        params = [owner_id or '']
         if record_id:
             query += ' AND record_id = %s'
             params.append(record_id)
@@ -1836,10 +1732,10 @@ class PostgresRecordStore(RecordStore):
         return expense
 
     def update_expense(self, expense_id: str, expense: dict, owner_id: str = None) -> Optional[dict]:
-        owner_filter = (expense_id, owner_id or '', '')
+        owner_filter = (expense_id, owner_id or '')
         with self._connection() as cursor:
             cursor.execute(
-                'SELECT id FROM expenses WHERE id = %s AND (owner_id = %s OR owner_id = %s) FOR UPDATE',
+                'SELECT id FROM expenses WHERE id = %s AND owner_id = %s FOR UPDATE',
                 owner_filter,
             )
             if not cursor.fetchone():
@@ -1848,7 +1744,7 @@ class PostgresRecordStore(RecordStore):
                 UPDATE expenses SET
                     record_id = %s, mode = %s, category = %s, amount = %s,
                     currency = %s, description = %s, date = %s
-                WHERE id = %s AND (owner_id = %s OR owner_id = %s)
+                WHERE id = %s AND owner_id = %s
             """, (
                 expense.get('record_id'),
                 expense.get('mode', 'travel'),
@@ -1866,18 +1762,18 @@ class PostgresRecordStore(RecordStore):
         return self._row_to_expense(row) if row else None
 
     def delete_expense(self, expense_id: str, owner_id: str = None) -> Optional[dict]:
-        owner_filter = (expense_id, owner_id or '', '')
+        owner_filter = (expense_id, owner_id or '')
         with self._connection() as cursor:
             cursor.execute(
                 f'SELECT {self._EXPENSE_COLUMNS} FROM expenses '
-                'WHERE id = %s AND (owner_id = %s OR owner_id = %s) FOR UPDATE',
+                'WHERE id = %s AND owner_id = %s FOR UPDATE',
                 owner_filter,
             )
             row = cursor.fetchone()
             if not row:
                 return None
             cursor.execute(
-                'DELETE FROM expenses WHERE id = %s AND (owner_id = %s OR owner_id = %s)',
+                'DELETE FROM expenses WHERE id = %s AND owner_id = %s',
                 owner_filter,
             )
         return self._row_to_expense(row)
@@ -1886,31 +1782,31 @@ class PostgresRecordStore(RecordStore):
         with self._connection() as cursor:
             cursor.execute(
                 f'SELECT {self._EXPENSE_COLUMNS} FROM expenses '
-                'WHERE id = %s AND (owner_id = %s OR owner_id = %s)',
-                (expense_id, owner_id or '', ''),
+                'WHERE id = %s AND owner_id = %s',
+                (expense_id, owner_id or ''),
             )
             row = cursor.fetchone()
         return self._row_to_expense(row) if row else None
 
     def get_expense_stats(self, owner_id: str = None) -> dict:
-        owner_filter = (owner_id or '', '')
+        owner_filter = (owner_id or '',)
         with self._connection() as cursor:
             cursor.execute(
                 'SELECT COUNT(*) AS count, COALESCE(SUM(amount), 0) AS amount '
-                'FROM expenses WHERE owner_id = %s OR owner_id = %s',
+                'FROM expenses WHERE owner_id = %s',
                 owner_filter,
             )
             total = cursor.fetchone()
             cursor.execute(
                 'SELECT category, COUNT(*) AS count, COALESCE(SUM(amount), 0) AS amount '
-                'FROM expenses WHERE owner_id = %s OR owner_id = %s '
+                'FROM expenses WHERE owner_id = %s '
                 'GROUP BY category ORDER BY amount DESC',
                 owner_filter,
             )
             by_category = cursor.fetchall()
             cursor.execute(
                 'SELECT mode, COUNT(*) AS count, COALESCE(SUM(amount), 0) AS amount '
-                'FROM expenses WHERE owner_id = %s OR owner_id = %s '
+                'FROM expenses WHERE owner_id = %s '
                 'GROUP BY mode ORDER BY amount DESC',
                 owner_filter,
             )
@@ -1938,6 +1834,7 @@ class PostgresRecordStore(RecordStore):
             'partner_id': row.get('partner_id') or '',
             'couple_space_id': row.get('couple_space_id') or '',
             'is_admin': int(bool(row.get('is_admin'))),
+            'token_version': int(row.get('token_version') or 0),
             'created_at': self._iso(row.get('created_at')),
         }
 
@@ -1951,8 +1848,8 @@ class PostgresRecordStore(RecordStore):
             is_admin = 1 if (count == 0 or username in _env_admin_usernames()) else 0
             cursor.execute("""
                 INSERT INTO users (
-                    id, username, password_hash, expires_at, created_at, is_admin
-                ) VALUES (%s, %s, %s, %s, %s, %s)
+                    id, username, password_hash, expires_at, created_at, is_admin, token_version
+                ) VALUES (%s, %s, %s, %s, %s, %s, 0)
             """, (user_id, username, password_hash, expires_at, created_at, is_admin))
             if count == 0:
                 cursor.execute(
@@ -1972,6 +1869,7 @@ class PostgresRecordStore(RecordStore):
             'couple_space_id': '',
             'created_at': created_at,
             'is_admin': is_admin,
+            'token_version': 0,
         }
 
     def get_user_by_username(self, username: str) -> Optional[dict]:
@@ -1992,16 +1890,46 @@ class PostgresRecordStore(RecordStore):
             row = cursor.fetchone()
         return self._row_to_user(row) if row else None
 
-    def claim_orphan_data(self, user_id: str) -> None:
+    def update_user_password(self, user_id: str, password_hash: str) -> None:
+        with self._connection() as cursor:
+            cursor.execute("UPDATE users SET password_hash = %s WHERE id = %s", (password_hash, user_id))
+
+    def bump_token_version(self, user_id: str) -> int:
+        with self._connection() as cursor:
+            cursor.execute(
+                "UPDATE users SET token_version = COALESCE(token_version, 0) + 1 WHERE id = %s", (user_id,)
+            )
+            cursor.execute("SELECT token_version FROM users WHERE id = %s", (user_id,))
+            row = cursor.fetchone()
+            return int(row['token_version']) if row else 0
+
+    def claim_orphan_data(self, user_id: str) -> int:
         with self._connection() as cursor:
             cursor.execute(
                 "UPDATE records SET owner_id = %s WHERE owner_id = '' OR owner_id IS NULL",
                 (user_id,),
             )
+            records_n = cursor.rowcount
             cursor.execute(
                 "UPDATE expenses SET owner_id = %s WHERE owner_id = '' OR owner_id IS NULL",
                 (user_id,),
             )
+            expenses_n = cursor.rowcount
+        return int(records_n or 0) + int(expenses_n or 0)
+
+    def list_users(self) -> list:
+        with self._connection() as cursor:
+            cursor.execute(
+                'SELECT id, username, password_hash, expires_at, partner_id, couple_space_id, '
+                'created_at, is_admin, token_version FROM users ORDER BY created_at ASC, id ASC'
+            )
+            return [dict(row) for row in cursor.fetchall()]
+
+    def count_media_assets(self, owner_id: str) -> int:
+        with self._connection() as cursor:
+            cursor.execute('SELECT COUNT(*) AS count FROM media_assets WHERE owner_id = %s', (owner_id,))
+            row = cursor.fetchone()
+        return int(row['count']) if row else 0
 
     # ---- User Features ----
     def get_user_features(self, owner_id: str) -> Dict[str, Any]:
@@ -2037,112 +1965,6 @@ class PostgresRecordStore(RecordStore):
             )
 
     # ---- Couple Space Pairing ----
-    def create_couple_invite(self, owner_id: str, code: str, expires_at: str) -> dict:
-        now = datetime.now().isoformat()
-        with self._connection() as cursor:
-            cursor.execute('DELETE FROM couple_invites WHERE owner_id = %s', (owner_id,))
-            cursor.execute("""
-                INSERT INTO couple_invites (code, owner_id, created_at, expires_at)
-                VALUES (%s, %s, %s, %s)
-            """, (code, owner_id, now, expires_at))
-        return {'code': code, 'owner_id': owner_id, 'created_at': now, 'expires_at': expires_at}
-
-    def get_couple_invite(self, code: str) -> Optional[dict]:
-        now = datetime.now().isoformat()
-        with self._connection() as cursor:
-            cursor.execute(
-                'SELECT code, owner_id, created_at, expires_at FROM couple_invites WHERE code = %s',
-                (code,),
-            )
-            row = cursor.fetchone()
-            if not row:
-                return None
-            item = dict(row)
-            item['created_at'] = self._iso(item.get('created_at'))
-            item['expires_at'] = self._iso(item.get('expires_at'))
-            if item.get('expires_at') and item['expires_at'] < now:
-                cursor.execute('DELETE FROM couple_invites WHERE code = %s', (code,))
-                return None
-            return item
-
-    def bind_couple_space(self, user_a_id: str, user_b_id: str, space_id: str) -> dict:
-        now = datetime.now().isoformat()
-        if user_a_id == user_b_id:
-            return {'_conflict': True, 'error': '不能与自己配对'}
-        with self._connection() as cursor:
-            cursor.execute("""
-                SELECT id, partner_id, couple_space_id FROM users
-                WHERE id IN (%s, %s) ORDER BY id FOR UPDATE
-            """, (user_a_id, user_b_id))
-            rows = cursor.fetchall()
-            if len(rows) != 2:
-                return {'_conflict': True, 'error': '配对用户不存在'}
-            if any(row.get('partner_id') or row.get('couple_space_id') for row in rows):
-                return {'_conflict': True, 'error': '其中一方已绑定情侣空间，请刷新后重试'}
-
-            cursor.execute("""
-                INSERT INTO couple_spaces (id, user_a_id, user_b_id, created_at)
-                VALUES (%s, %s, %s, %s)
-            """, (space_id, user_a_id, user_b_id, now))
-            cursor.execute(
-                'UPDATE users SET partner_id = %s, couple_space_id = %s WHERE id = %s',
-                (user_b_id, space_id, user_a_id),
-            )
-            cursor.execute(
-                'UPDATE users SET partner_id = %s, couple_space_id = %s WHERE id = %s',
-                (user_a_id, space_id, user_b_id),
-            )
-            cursor.execute(
-                'DELETE FROM couple_invites WHERE owner_id IN (%s, %s)',
-                (user_a_id, user_b_id),
-            )
-        return {'id': space_id, 'user_a_id': user_a_id, 'user_b_id': user_b_id, 'created_at': now}
-
-    def _couple_status(self, cursor, user_id: str) -> dict:
-        unpaired = {'paired': False, 'couple_space_id': None, 'partner': None}
-        cursor.execute(
-            'SELECT id, partner_id, couple_space_id FROM users WHERE id = %s',
-            (user_id,),
-        )
-        user = cursor.fetchone()
-        if not user or not user.get('couple_space_id') or not user.get('partner_id'):
-            return unpaired
-        cursor.execute(
-            'SELECT id, username FROM users WHERE id = %s',
-            (user['partner_id'],),
-        )
-        partner_row = cursor.fetchone()
-        return {
-            'paired': True,
-            'couple_space_id': user['couple_space_id'],
-            'partner': dict(partner_row) if partner_row else None,
-        }
-
-    def get_couple_status(self, user_id: str) -> dict:
-        with self._connection() as cursor:
-            return self._couple_status(cursor, user_id)
-
-    def unbind_couple_space(self, user_id: str) -> bool:
-        with self._connection() as cursor:
-            cursor.execute(
-                'SELECT partner_id FROM users WHERE id = %s FOR UPDATE',
-                (user_id,),
-            )
-            user = cursor.fetchone()
-            if not user:
-                return False
-            partner_id = user.get('partner_id')
-            cursor.execute(
-                "UPDATE users SET partner_id = '', couple_space_id = '' WHERE id = %s",
-                (user_id,),
-            )
-            if partner_id:
-                cursor.execute(
-                    "UPDATE users SET partner_id = '', couple_space_id = '' WHERE id = %s",
-                    (partner_id,),
-                )
-            return True
-
     # ---- Share Links (只读分享) ----
     def _row_to_share_link(self, row) -> Dict[str, Any]:
         item = dict(row)
@@ -2242,35 +2064,17 @@ class PostgresRecordStore(RecordStore):
             )
             asset = cursor.fetchone()
             if asset:
-                owner_id = asset['owner_id']
-                if owner_id == user_id:
-                    return True
-                status = self._couple_status(cursor, user_id)
-                return bool(
-                    status.get('paired')
-                    and status.get('partner')
-                    and status['partner'].get('id') == owner_id
-                )
+                return asset['owner_id'] == user_id
 
             cursor.execute('SELECT COUNT(*) AS count FROM users')
             if cursor.fetchone()['count'] == 0:
                 return True
 
-            status = self._couple_status(cursor, user_id)
-            partner_id = (
-                status['partner'].get('id')
-                if status.get('paired') and status.get('partner') else None
-            )
-            target_ids = [user_id]
-            if partner_id:
-                target_ids.append(partner_id)
-
             pattern = f'%{filename}%'
-            placeholders = ','.join(['%s'] * len(target_ids))
             cursor.execute(
-                f'SELECT id FROM records WHERE owner_id IN ({placeholders}) '
+                'SELECT id FROM records WHERE owner_id = %s '
                 'AND (images::text LIKE %s OR metadata::text LIKE %s) LIMIT 1',
-                tuple(target_ids) + (pattern, pattern),
+                (user_id, pattern, pattern),
             )
             return cursor.fetchone() is not None
 
@@ -2418,6 +2222,21 @@ def save_runtime_config(config: Dict[str, Any]) -> Dict[str, Any]:
         pass
 
     return current
+
+
+def remove_runtime_config_keys(keys) -> list:
+    """从运行时配置中删除指定键（下线功能的一次性清理），返回被删除的键。"""
+    current = load_runtime_config()
+    removed = [key for key in keys if key in current]
+    if not removed:
+        return []
+    for key in removed:
+        current.pop(key, None)
+    preferences = {k: v for k, v in current.items() if k not in SECRET_CONFIG_KEYS}
+    secrets = {k: v for k, v in current.items() if k in SECRET_CONFIG_KEYS}
+    _atomic_json_write(RUNTIME_CONFIG_FILE, preferences)
+    _atomic_json_write(_get_secrets_file(), secrets)
+    return sorted(removed)
 
 
 def get_storage_config() -> Dict[str, Any]:

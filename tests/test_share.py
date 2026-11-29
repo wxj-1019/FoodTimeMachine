@@ -105,7 +105,7 @@ def test_share_data_filtering_and_sanitization(client, auth_header):
 
 def test_share_password_protection(client, auth_header):
     _create_record(client, auth_header, rating=4)
-    resp = _create_share(client, auth_header, password='8888')
+    resp = _create_share(client, auth_header, password='share8888')
     token = json.loads(resp.data)['token']
 
     # 无密码 → 401 且提示需要密码
@@ -113,10 +113,10 @@ def test_share_password_protection(client, auth_header):
     assert resp.status_code == 401
     assert json.loads(resp.data)['need_password'] is True
     # 错误密码
-    resp = _fetch_share(client, token, password='0000')
+    resp = _fetch_share(client, token, password='wrong000')
     assert resp.status_code == 401
     # 正确密码
-    resp = _fetch_share(client, token, password='8888')
+    resp = _fetch_share(client, token, password='share8888')
     assert resp.status_code == 200
 
 
@@ -185,19 +185,69 @@ def test_share_media_proxy(client, auth_header):
     assert resp.status_code == 404
 
 
-def test_share_media_password(client, auth_header):
+def test_share_media_password_uses_signed_token(client, auth_header):
+    """带密码的分享：密码只在解锁时校验一次，图片改用短期签名令牌，密码不再进入 URL。"""
+    import base64
+    from datetime import datetime, timedelta
+    from backend.auth import sign_share_media
+
     filename = 'share_pw_img.png'
     with open(os.path.join(helpers_module.UPLOAD_FOLDER, filename), 'wb') as f:
         f.write(PNG_1PX)
     _create_record(client, auth_header, mode='food', rating=5,
                    images=[f'/uploads/{filename}'])
 
-    resp = _create_share(client, auth_header, modeFilter='food', password='9527')
+    resp = _create_share(client, auth_header, modeFilter='food', password='share9527')
     token = json.loads(resp.data)['token']
+    media_url = f'/api/share/{token}/media/{filename}'
 
-    # 无密码 / 错密码 → 401
-    assert client.get(f'/api/share/{token}/media/{filename}').status_code == 401
-    assert client.get(f'/api/share/{token}/media/{filename}?pw=0000').status_code == 401
-    # 正确密码 → 200
-    resp = client.get(f'/api/share/{token}/media/{filename}?pw=9527')
+    # 未解锁：不带参数、带明文密码（旧方案，已废弃）或伪造令牌，一律 401
+    assert client.get(media_url).status_code == 401
+    assert client.get(f'{media_url}?pw=share9527').status_code == 401
+    assert client.get(f'{media_url}?mt=forged').status_code == 401
+
+    # 密码错误时不下发任何图片地址
+    wrong = client.post(f'/api/share/{token}', data=json.dumps({'password': '0000'}),
+                        content_type='application/json')
+    assert wrong.status_code == 401
+    assert 'records' not in json.loads(wrong.data)
+
+    # 正确密码解锁后得到带签名令牌的图片地址；密码本身不出现在 URL 中
+    unlocked = json.loads(_fetch_share(client, token, 'share9527').data)
+    assert unlocked['media_expires_at']
+    image = unlocked['records'][0]['images'][0]
+    assert image.startswith(f'{media_url}?mt=')
+    assert 'share9527' not in image
+    resp = client.get(image)
     assert resp.status_code == 200
+    assert resp.data == PNG_1PX
+
+    signed = image.split('?mt=', 1)[1]
+
+    # 令牌与分享绑定：拿到别的分享上使用无效
+    other_token = json.loads(_create_share(client, auth_header, modeFilter='food', password='share2468').data)['token']
+    assert client.get(f'/api/share/{other_token}/media/{filename}?mt={signed}').status_code == 401
+
+    # 过期令牌失效
+    expired = sign_share_media(token, (datetime.now() - timedelta(minutes=1)).isoformat())
+    assert client.get(f'{media_url}?mt={expired}').status_code == 401
+
+    # 篡改令牌内容（替换为其他分享的 token）而保留原签名，校验失败
+    body, signature = signed.split('.', 1)
+    forged_payload = base64.urlsafe_b64encode(json.dumps(
+        {'exp': unlocked['media_expires_at'], 't': other_token}, sort_keys=True, separators=(',', ':')
+    ).encode('utf-8')).rstrip(b'=').decode('ascii')
+    assert client.get(f'{media_url}?mt={forged_payload}.{signature}').status_code == 401
+
+    # 分享本身不足 12 小时过期时，媒体令牌的过期时间被压到分享的过期时间
+    from datetime import datetime, timedelta
+    from backend.auth import hash_password, sign_share_media, verify_token
+    from backend.helpers import get_record_store
+    owner_id = verify_token(auth_header['Authorization'].split(' ')[1])['sub']
+    soon = (datetime.now() + timedelta(hours=1)).isoformat()
+    brief_token = 'brief' + os.urandom(8).hex()
+    get_record_store().create_share_link(owner_id, brief_token, mode_filter='food', high_score_only=False,
+                                         password_hash=hash_password('share9527'), expires_at=soon)
+    brief = json.loads(_fetch_share(client, brief_token, 'share9527').data)
+    assert brief['media_expires_at'] == soon
+    assert client.get(brief['records'][0]['images'][0]).status_code == 200

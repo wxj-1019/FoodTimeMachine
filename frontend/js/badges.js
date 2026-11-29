@@ -151,8 +151,8 @@ const BadgesModule = {
                     <div style="display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 16px;">
                         ${badges.map(b => `
                             <div style="
-                                background: ${b.unlocked ? 'linear-gradient(135deg, rgba(245,158,11,0.08), rgba(16,185,129,0.06))' : 'rgba(255,255,255,0.02)'};
-                                border: 1px solid ${b.unlocked ? 'rgba(245,158,11,0.4)' : 'rgba(255,255,255,0.06)'};
+                                background: ${b.unlocked ? 'var(--primary-soft)' : 'var(--bg-subtle)'};
+                                border: 1px solid ${b.unlocked ? 'color-mix(in srgb, var(--primary) 35%, transparent)' : 'var(--border)'};
                                 border-radius: 12px;
                                 padding: 18px 16px;
                                 text-align: center;

@@ -4,6 +4,12 @@
  */
 
 const LoveCapsuleModule = {
+    esc(value) {
+        return String(value == null ? '' : value).replace(/[&<>"']/g, char => ({
+            '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
+        }[char]));
+    },
+
     getTogetherDate() {
         const config = (typeof getConfig === 'function') ? getConfig() : {};
         return config.togetherDate || '2024-05-20';
@@ -92,9 +98,9 @@ const LoveCapsuleModule = {
         const todayStr = new Date().toISOString().split('T')[0];
 
         modal.innerHTML = `
-            <div class="modal" style="max-width: 680px; width: 95vw; max-height: 90vh; display: flex; flex-direction: column; background: #131722; border: 1px solid rgba(225,29,72,0.35); border-radius: 18px;">
-                <div class="modal-header" style="background: linear-gradient(180deg, rgba(225,29,72,0.15) 0%, transparent 100%); border-bottom: 1px solid rgba(255,255,255,0.08);">
-                    <div class="modal-title" style="display:flex;align-items:center;gap:8px;color:#F43F5E;">
+            <div class="modal" style="max-width: 680px; width: 95vw; max-height: 90vh; display: flex; flex-direction: column; background: var(--bg-card); border: 1px solid var(--border); border-radius: 18px;">
+                <div class="modal-header" style="background: var(--bg-subtle); border-bottom: 1px solid var(--border);">
+                    <div class="modal-title" style="display:flex;align-items:center;gap:8px;color:var(--primary);">
                         <span>💌</span>
                         <span>相伴时光 · 倒数日与时光胶囊</span>
                     </div>
@@ -104,53 +110,53 @@ const LoveCapsuleModule = {
                     <!-- 倒数日看板 -->
                     <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 14px; margin-bottom: 24px;">
                         ${milestones.nextDayMilestone ? `
-                            <div style="background: linear-gradient(135deg, rgba(225,29,72,0.12), rgba(147,51,234,0.12)); border: 1px solid rgba(225,29,72,0.3); border-radius: 14px; padding: 18px; text-align: center;">
-                                <div style="font-size: 11px; color: #FDA4AF; text-transform: uppercase; font-weight: 700; margin-bottom: 4px;">
+                            <div style="background: var(--primary-soft); border: 1px solid rgba(225,29,72,0.3); border-radius: 14px; padding: 18px; text-align: center;">
+                                <div style="font-size: 11px; color: var(--primary); text-transform: uppercase; font-weight: 700; margin-bottom: 4px;">
                                     ${milestones.nextDayMilestone.icon} 下一个大日子倒数
                                 </div>
-                                <div style="font-size: 16px; font-weight: 800; color: #F8FAFC; margin-bottom: 8px;">
+                                <div style="font-size: 16px; font-weight: 800; color: var(--text); margin-bottom: 8px;">
                                     ${milestones.nextDayMilestone.title}
                                 </div>
-                                <div style="font-size: 34px; font-weight: 900; color: #F43F5E; font-family: ui-monospace, monospace;">
-                                    ${milestones.nextDayMilestone.remaining} <span style="font-size: 14px; font-weight: normal; color: #94A3B8;">天</span>
+                                <div style="font-size: 34px; font-weight: 900; color: var(--primary); font-family: ui-monospace, monospace;">
+                                    ${milestones.nextDayMilestone.remaining} <span style="font-size: 14px; font-weight: normal; color: var(--text-muted);">天</span>
                                 </div>
                             </div>
                         ` : ''}
 
-                        <div style="background: linear-gradient(135deg, rgba(245,158,11,0.12), rgba(225,29,72,0.12)); border: 1px solid rgba(245,158,11,0.3); border-radius: 14px; padding: 18px; text-align: center;">
-                            <div style="font-size: 11px; color: #FCD34D; text-transform: uppercase; font-weight: 700; margin-bottom: 4px;">
+                        <div style="background: var(--bg-subtle); border: 1px solid color-mix(in srgb, var(--gold) 35%, transparent); border-radius: 14px; padding: 18px; text-align: center;">
+                            <div style="font-size: 11px; color: var(--gold); text-transform: uppercase; font-weight: 700; margin-bottom: 4px;">
                                 🎂 周年庆典倒数
                             </div>
-                            <div style="font-size: 16px; font-weight: 800; color: #F8FAFC; margin-bottom: 8px;">
+                            <div style="font-size: 16px; font-weight: 800; color: var(--text); margin-bottom: 8px;">
                                 ${milestones.nextAnniversary.title}
                             </div>
-                            <div style="font-size: 34px; font-weight: 900; color: #F59E0B; font-family: ui-monospace, monospace;">
-                                ${milestones.nextAnniversary.remaining} <span style="font-size: 14px; font-weight: normal; color: #94A3B8;">天</span>
+                            <div style="font-size: 34px; font-weight: 900; color: var(--gold); font-family: ui-monospace, monospace;">
+                                ${milestones.nextAnniversary.remaining} <span style="font-size: 14px; font-weight: normal; color: var(--text-muted);">天</span>
                             </div>
                         </div>
                     </div>
 
                     <!-- 新增胶囊内联表单 -->
-                    <div id="capsule-create-form" style="display:none; background: rgba(225,29,72,0.08); border: 1px solid rgba(225,29,72,0.3); border-radius: 14px; padding: 18px; margin-bottom: 16px;">
-                        <div style="font-size: 14px; font-weight: 700; color: #F43F5E; margin-bottom: 12px; display: flex; align-items: center; gap: 6px;">
+                    <div id="capsule-create-form" style="display:none; background: var(--primary-soft); border: 1px solid rgba(225,29,72,0.3); border-radius: 14px; padding: 18px; margin-bottom: 16px;">
+                        <div style="font-size: 14px; font-weight: 700; color: var(--primary); margin-bottom: 12px; display: flex; align-items: center; gap: 6px;">
                             <span>✍️</span><span>埋下新的相伴时光胶囊</span>
                         </div>
                         <div style="display: flex; flex-direction: column; gap: 10px;">
                             <div>
-                                <label style="font-size: 12px; color: #FDA4AF; display: block; margin-bottom: 4px;">胶囊主题</label>
+                                <label style="font-size: 12px; color: var(--primary); display: block; margin-bottom: 4px;">胶囊主题</label>
                                 <input type="text" id="new-cap-title" class="form-input" placeholder="例如: 写给两周年后的我们 / 下次一起看极光" style="width: 100%; box-sizing: border-box;">
                             </div>
                             <div>
-                                <label style="font-size: 12px; color: #FDA4AF; display: block; margin-bottom: 4px;">开启解锁日期</label>
+                                <label style="font-size: 12px; color: var(--primary); display: block; margin-bottom: 4px;">开启解锁日期</label>
                                 <input type="date" id="new-cap-date" class="form-input" style="width: 100%; box-sizing: border-box;">
                             </div>
                             <div>
-                                <label style="font-size: 12px; color: #FDA4AF; display: block; margin-bottom: 4px;">封存密信内容</label>
+                                <label style="font-size: 12px; color: var(--primary); display: block; margin-bottom: 4px;">封存密信内容</label>
                                 <textarea id="new-cap-content" class="form-textarea" placeholder="写下你们当下的感悟、许下的约定，或给未来的深情寄语..." rows="4" style="width: 100%; box-sizing: border-box;"></textarea>
                             </div>
                             <div style="display: flex; justify-content: flex-end; gap: 8px; margin-top: 6px;">
                                 <button class="btn btn-ghost btn-sm" onclick="LoveCapsuleModule.toggleCreateForm(false)">取消</button>
-                                <button class="btn btn-primary btn-sm" style="background: linear-gradient(135deg, #E11D48, #9333EA); border: none;" onclick="LoveCapsuleModule.saveNewCapsule()">✨ 封存入库</button>
+                                <button class="btn btn-primary btn-sm" style="background: var(--primary); border: none;" onclick="LoveCapsuleModule.saveNewCapsule()">✨ 封存入库</button>
                             </div>
                         </div>
                     </div>
@@ -158,17 +164,17 @@ const LoveCapsuleModule = {
                     <!-- 时光胶囊密信区域 -->
                     <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 14px;">
                         <div>
-                            <div style="font-size: 16px; font-weight: 800; color: #F8FAFC;">封存的时光胶囊</div>
-                            <div style="font-size: 12px; color: #94A3B8;">写给未来的信，未到开启日期无法查看</div>
+                            <div style="font-size: 16px; font-weight: 800; color: var(--text);">封存的时光胶囊</div>
+                            <div style="font-size: 12px; color: var(--text-muted);">写给未来的信，未到开启日期无法查看</div>
                         </div>
-                        <button class="btn btn-sm btn-primary" style="background: linear-gradient(135deg, #E11D48, #9333EA); border: none;" onclick="LoveCapsuleModule.toggleCreateForm(true)">
+                        <button class="btn btn-sm btn-primary" style="background: var(--primary); border: none;" onclick="LoveCapsuleModule.toggleCreateForm(true)">
                             ➕ 埋下新胶囊
                         </button>
                     </div>
 
                     <div style="display: flex; flex-direction: column; gap: 12px;">
                         ${capsules.length === 0 ? `
-                            <div style="text-align: center; padding: 30px; color: #94A3B8; font-size: 13px; background: rgba(255,255,255,0.02); border-radius: 12px; border: 1px dashed rgba(255,255,255,0.1);">
+                            <div style="text-align: center; padding: 30px; color: var(--text-muted); font-size: 13px; background: var(--bg-subtle); border-radius: 12px; border: 1px dashed rgba(255,255,255,0.1);">
                                 暂无封存的胶囊，点击上方「➕ 埋下新胶囊」为未来写一封信吧 ✨
                             </div>
                         ` : ''}
@@ -176,30 +182,30 @@ const LoveCapsuleModule = {
                             const isLocked = c.unlockDate > todayStr;
                             return `
                                 <div style="
-                                    background: rgba(255,255,255,0.03);
-                                    border: 1px solid ${isLocked ? 'rgba(255,255,255,0.08)' : 'rgba(244,63,94,0.4)'};
+                                    background: var(--bg-subtle);
+                                    border: 1px solid ${isLocked ? 'var(--border)' : 'color-mix(in srgb, var(--primary) 40%, transparent)'};
                                     border-radius: 12px;
                                     padding: 16px;
                                 ">
                                     <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px;">
-                                        <div style="font-weight: 700; font-size: 14px; color: #F8FAFC; display: flex; align-items: center; gap: 6px;">
+                                        <div style="font-weight: 700; font-size: 14px; color: var(--text); display: flex; align-items: center; gap: 6px;">
                                             <span>${isLocked ? '🔒' : '🔓'}</span>
-                                            <span>${c.title}</span>
+                                            <span>${LoveCapsuleModule.esc(c.title)}</span>
                                         </div>
                                         <div style="display: flex; align-items: center; gap: 8px;">
-                                            <span style="font-size: 11px; padding: 2px 8px; border-radius: 999px; background: ${isLocked ? 'rgba(255,255,255,0.08)' : 'rgba(244,63,94,0.15)'}; color: ${isLocked ? '#94A3B8' : '#F43F5E'}; font-family: monospace;">
-                                                ${isLocked ? `解锁日期: ${c.unlockDate}` : '✨ 已解锁'}
+                                            <span style="font-size: 11px; padding: 2px 8px; border-radius: 999px; background: ${isLocked ? 'var(--border)' : 'rgba(244,63,94,0.15)'}; color: ${isLocked ? 'var(--text-muted)' : 'var(--primary)'}; font-family: monospace;">
+                                                ${isLocked ? `解锁日期: ${LoveCapsuleModule.esc(c.unlockDate)}` : '✨ 已解锁'}
                                             </span>
-                                            <button class="btn btn-ghost btn-xs" style="padding: 2px 6px; font-size: 11px; color: #94A3B8;" onclick="LoveCapsuleModule.deleteCapsule(${idx})" title="删除此胶囊">✕</button>
+                                            <button class="btn btn-ghost btn-xs" style="padding: 2px 6px; font-size: 11px; color: var(--text-muted);" onclick="LoveCapsuleModule.deleteCapsule(${idx})" title="删除此胶囊">✕</button>
                                         </div>
                                     </div>
                                     ${isLocked ? `
-                                        <div style="font-size: 12px; color: #64748B; font-style: italic; padding: 12px 0;">
+                                        <div style="font-size: 12px; color: var(--text-muted); font-style: italic; padding: 12px 0;">
                                             这是一段处于封存中的甜蜜密信，请耐心等待指定日期的到来再一起启封...
                                         </div>
                                     ` : `
-                                        <div style="font-size: 13px; color: #CBD5E1; line-height: 1.6; background: rgba(225,29,72,0.06); padding: 12px 14px; border-radius: 8px; border-left: 3px solid #E11D48;">
-                                            ${c.content}
+                                        <div style="font-size: 13px; color: var(--text-sec); line-height: 1.6; background: var(--primary-soft); padding: 12px 14px; border-radius: 8px; border-left: 3px solid #E11D48;">
+                                            ${LoveCapsuleModule.esc(c.content)}
                                         </div>
                                     `}
                                 </div>

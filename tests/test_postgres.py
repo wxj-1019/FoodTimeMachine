@@ -13,6 +13,7 @@ from datetime import datetime, timedelta
 import pytest
 
 from backend.database import PostgresRecordStore
+from tests.conftest import PNG_1PX
 
 
 pytestmark = pytest.mark.postgres
@@ -159,12 +160,11 @@ def _raw_connection(config):
 def test_fresh_schema_and_reinitialization(postgres_db):
     store = PostgresRecordStore(postgres_db)
     expected_tables = {
-        'records', 'users', 'expenses', 'user_features', 'couple_invites',
-        'couple_spaces', 'media_assets', 'share_links',
+        'records', 'users', 'expenses', 'user_features', 'media_assets', 'share_links',
     }
     required_columns = {
         'records': {'owner_id', 'revision', 'created_at', 'updated_at'},
-        'users': {'expires_at', 'partner_id', 'couple_space_id', 'is_admin'},
+        'users': {'expires_at', 'partner_id', 'couple_space_id', 'is_admin', 'token_version'},
         'expenses': {'owner_id'},
         'share_links': {'mode_filter', 'high_score_only', 'password_hash', 'revoked', 'expires_at'},
     }
@@ -236,6 +236,14 @@ def test_legacy_normalized_schema_upgrade_and_admin_backfill(postgres_db):
     store = PostgresRecordStore(postgres_db)
     assert store.get_user_by_id('u-first')['is_admin'] == 1
     assert store.get_user_by_id('u-second')['is_admin'] == 0
+    # 旧库没有 token_version 列：迁移补列并为存量用户补 0
+    assert store.get_user_by_id('u-first')['token_version'] == 0
+    assert store.bump_token_version('u-second') == 1
+    assert store.bump_token_version('u-second') == 2
+    assert store.get_user_by_id('u-first')['token_version'] == 0
+    # 旧库记录没有 owner_id：认领之前对其他用户不可见，认领后归属最早的管理员
+    assert store.get('legacy', 'u-second') is None
+    assert store.claim_orphan_data('u-first') >= 1
     record = store.get('legacy', 'u-first')
     assert record['title'] == '旧记录'
     assert record['tags'] == ['老店']
@@ -378,30 +386,25 @@ def test_expenses_features_and_record_delete_fk(store):
     assert remaining['eb']['record_id'] is None
 
 
-def test_couple_media_and_share_store_contracts(store):
+def test_media_asset_and_share_store_contracts(store):
     user_a = _create_user(store, 'a')
     user_b = _create_user(store, 'b')
-    user_c = _create_user(store, 'c')
     assert user_a['is_admin'] == 1
     assert user_b['is_admin'] == 0
+    # 情侣空间功能已下线：存储层不再提供配对接口
+    assert not hasattr(store, 'get_couple_status')
+    assert not hasattr(store, 'bind_couple_space')
 
-    expired = (datetime.now() - timedelta(hours=1)).isoformat()
-    store.create_couple_invite(user_a['id'], 'OLDEXP', expired)
-    assert store.get_couple_invite('OLDEXP') is None
+    store.register_media_asset('media.jpg', user_a['id'])
+    assert store.check_media_access('media.jpg', user_a['id']) is True
+    assert store.check_media_access('media.jpg', user_b['id']) is False
 
-    invite = store.create_couple_invite(user_a['id'], 'CPVALID', (datetime.now() + timedelta(hours=1)).isoformat())
-    assert invite['code'] == 'CPVALID'
-    space = store.bind_couple_space(user_a['id'], user_b['id'], 'space-test')
-    assert space['id'] == 'space-test'
-    assert store.get_couple_status(user_a['id'])['partner']['id'] == user_b['id']
-    assert store.bind_couple_space(user_a['id'], user_c['id'], 'space-other')['_conflict'] is True
-
-    store.register_media_asset('couple.jpg', user_a['id'])
-    assert store.check_media_access('couple.jpg', user_a['id']) is True
-    assert store.check_media_access('couple.jpg', user_b['id']) is True
-    assert store.check_media_access('couple.jpg', user_c['id']) is False
-    assert store.unbind_couple_space(user_b['id']) is True
-    assert store.check_media_access('couple.jpg', user_b['id']) is False
+    # 无主数据：认领后只归管理员，未认领的旧行不再对其他用户可见
+    store.create({'id': 'pg_orphan_0001', 'mode': 'travel', 'title': 'orphan'}, '')
+    assert store.claim_orphan_data(user_a['id']) >= 1
+    assert store.get('pg_orphan_0001', user_a['id']) is not None
+    assert store.get('pg_orphan_0001', user_b['id']) is None
+    assert store.list_users()[0]['id'] == user_a['id']
 
     share = store.create_share_link(
         user_a['id'], 'share-token', mode_filter='food', high_score_only=True,
@@ -462,7 +465,101 @@ def test_postgres_api_records_share_and_owner_conflict(postgres_client):
     assert postgres_client.post(f'/api/share/{token}', json={}).status_code == 404
 
 
-def test_postgres_api_couple_and_media_acl(postgres_client):
+def test_postgres_api_change_password_logout_all_and_expense_idempotency(postgres_client, postgres_db):
+    first, headers_a = _register(postgres_client, 'pg_account_user')
+    old_token = first['token']
+    second_device = postgres_client.post('/api/auth/login', json={
+        'username': 'pg_account_user', 'password': 'testpass123',
+    })
+    assert second_device.status_code == 200
+    headers_b = {'Authorization': f"Bearer {second_device.get_json()['token']}"}
+
+    # 改密：当前密码错误 401；成功后返回当前会话的新 Token
+    wrong = postgres_client.post('/api/auth/change-password', headers=headers_a,
+                                 json={'currentPassword': 'wrong', 'newPassword': 'newpass12345'})
+    assert wrong.status_code == 401
+    changed = postgres_client.post('/api/auth/change-password', headers=headers_a,
+                                   json={'currentPassword': 'testpass123', 'newPassword': 'newpass12345'})
+    assert changed.status_code == 200, changed.get_data(as_text=True)
+    headers_new = {'Authorization': f"Bearer {changed.get_json()['token']}"}
+
+    assert postgres_client.get('/api/records', headers=headers_new).status_code == 200
+    assert postgres_client.get('/api/records', headers=headers_b).status_code == 401
+    assert postgres_client.get('/api/records', headers={'Authorization': f'Bearer {old_token}'}).status_code == 401
+    assert postgres_client.post('/api/auth/login', json={
+        'username': 'pg_account_user', 'password': 'testpass123',
+    }).status_code == 401
+    relogin = postgres_client.post('/api/auth/login', json={
+        'username': 'pg_account_user', 'password': 'newpass12345',
+    })
+    assert relogin.status_code == 200
+    assert postgres_client.post('/api/records', headers=headers_new, json={
+        'id': 'pg-expense-record', 'mode': 'travel', 'title': '费用关联',
+    }).status_code == 201
+
+    # 退出全部设备：版本再递增一次，仅当前会话换到新 Token
+    logout_all = postgres_client.post('/api/auth/logout-all', headers=headers_new)
+    assert logout_all.status_code == 200
+    fresh = {'Authorization': f"Bearer {logout_all.get_json()['token']}"}
+    assert postgres_client.get('/api/records', headers=headers_new).status_code == 401
+    assert postgres_client.get('/api/records', headers={'Authorization': f"Bearer {relogin.get_json()['token']}"}).status_code == 401
+    assert postgres_client.get('/api/records', headers=fresh).status_code == 200
+
+    # 费用：客户端 ID 幂等入库、跨用户 record_id 拒绝、删除
+    payload = {'id': 'pg_exp_offline_0001', 'amount': 88.5, 'category': '餐饮', 'record_id': 'pg-expense-record'}
+    created = postgres_client.post('/api/expenses', headers=fresh, json=payload)
+    assert created.status_code == 201, created.get_data(as_text=True)
+    assert created.get_json()['id'] == 'pg_exp_offline_0001'
+    assert postgres_client.post('/api/expenses', headers=fresh, json=payload).status_code == 200
+    listed = postgres_client.get('/api/expenses', headers=fresh).get_json()
+    assert [e['id'] for e in listed] == ['pg_exp_offline_0001']
+
+    _, headers_other = _register(postgres_client, 'pg_account_other')
+    assert postgres_client.post('/api/expenses', headers=headers_other, json={
+        'amount': 1, 'record_id': 'pg-expense-record',
+    }).status_code == 400
+    assert postgres_client.delete('/api/expenses/pg_exp_offline_0001', headers=headers_other).status_code == 404
+    assert postgres_client.delete('/api/expenses/pg_exp_missing_0001', headers=fresh).status_code == 404
+    assert postgres_client.delete('/api/expenses/pg_exp_offline_0001', headers=fresh).status_code == 200
+    assert postgres_client.get('/api/expenses', headers=fresh).get_json() == []
+
+    # 版本号持久化在 users.token_version（改密一次 + 退出全部设备一次）
+    store = PostgresRecordStore(postgres_db)
+    assert store.get_user_by_id(first['user']['id'])['token_version'] == 2
+
+
+def test_postgres_password_share_signs_media_urls(postgres_client):
+    """带密码的分享在 PostgreSQL 上同样只下发签名媒体地址，明文密码不再能取图。"""
+    _, headers = _register(postgres_client, 'pg_share_owner')
+    upload = postgres_client.post('/api/upload', headers=headers, data={
+        'file': (io.BytesIO(PNG_1PX), 'pg-share.png'),
+    }, content_type='multipart/form-data')
+    assert upload.status_code == 200, upload.get_data(as_text=True)
+    image_bytes = PNG_1PX
+    created = postgres_client.post('/api/records', headers=headers, json={
+        'id': 'pg-share-record', 'mode': 'food', 'title': '带图分享', 'images': [upload.get_json()['url']],
+    })
+    assert created.status_code == 201, created.get_data(as_text=True)
+
+    share = postgres_client.post('/api/share-links', headers=headers, json={'modeFilter': 'food', 'password': 'pgshare9527'})
+    assert share.status_code == 201, share.get_data(as_text=True)
+    token = share.get_json()['token']
+    media = f"/api/share/{token}/media/{upload.get_json()['filename']}"
+    assert postgres_client.get(media).status_code == 401
+    assert postgres_client.get(f'{media}?pw=pgshare9527').status_code == 401  # 旧的明文密码方式已废弃
+
+    assert postgres_client.post(f'/api/share/{token}', json={'password': '0000'}).status_code == 401
+    unlocked = postgres_client.post(f'/api/share/{token}', json={'password': 'pgshare9527'})
+    assert unlocked.status_code == 200, unlocked.get_data(as_text=True)
+    body = unlocked.get_json()
+    assert body['media_expires_at']
+    image = body['records'][0]['images'][0]
+    assert image.startswith(media + '?mt=') and 'pgshare9527' not in image
+    served = postgres_client.get(image)
+    assert served.status_code == 200 and served.data == image_bytes
+
+
+def test_postgres_api_media_acl_and_removed_couple_endpoints(postgres_client):
     from backend.auth import generate_media_token
 
     user_a, headers_a = _register(postgres_client, 'media_alice')
@@ -481,19 +578,11 @@ def test_postgres_api_couple_and_media_acl(postgres_client):
     token_a = generate_media_token(user_a['user']['id'], 'media_alice')
     token_b = generate_media_token(user_b['user']['id'], 'media_bob')
     assert postgres_client.get(f'/uploads/{filename}?token={token_a}').status_code == 200
+    # 媒体只对所有者开放；情侣空间已下线，不再有跨账号共享
     assert postgres_client.get(f'/uploads/{filename}?token={token_b}').status_code == 403
-
-    invite = postgres_client.post('/api/couple/invite', headers=headers_a)
-    assert invite.status_code == 200
-    bind = postgres_client.post('/api/couple/bind', headers=headers_b, json={
-        'code': invite.get_json()['invite_code'],
-    })
-    assert bind.status_code == 200, bind.get_data(as_text=True)
-    assert postgres_client.get('/api/couple/status', headers=headers_a).get_json()['paired'] is True
-    assert postgres_client.get(f'/uploads/{filename}?token={token_b}').status_code == 200
-    unbind = postgres_client.post('/api/couple/unbind', headers=headers_b)
-    assert unbind.status_code == 200
-    assert postgres_client.get(f'/uploads/{filename}?token={token_b}').status_code == 403
+    assert postgres_client.get('/api/couple/status', headers=headers_a).status_code == 404
+    assert postgres_client.post('/api/couple/invite', headers=headers_a).status_code in (404, 405)
+    assert postgres_client.post('/api/couple/bind', headers=headers_b, json={'code': 'X'}).status_code in (404, 405)
 
 
 def _browser_snapshot_for_postgres(title='浏览器餐厅'):
@@ -587,3 +676,21 @@ def test_browser_snapshot_postgres_late_failure_rolls_back_and_retries(store, po
     assert result['status'] == 'migrated'
     assert len(store.list(owner_id=owner['id'])) == 1
     assert len(list(uploads.iterdir())) == 1
+
+
+def test_postgres_connection_is_reused_within_a_thread(store):
+    """同一线程内的连续查询复用同一条连接，避免每次查询新建连接。"""
+    with store._connection() as cursor:
+        cursor.execute('SELECT 1')
+        cursor.fetchone()
+        first = id(cursor.connection)
+    with store._connection() as cursor:
+        cursor.execute('SELECT 1')
+        cursor.fetchone()
+        second = id(cursor.connection)
+    assert first == second
+    store.close()
+    with store._connection() as cursor:
+        cursor.execute('SELECT 1')
+        cursor.fetchone()
+        assert id(cursor.connection) != first

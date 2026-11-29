@@ -41,6 +41,7 @@ def client(tmp_path, monkeypatch):
     monkeypatch.setattr(helpers_module, 'UPLOAD_FOLDER', upload_dir)
     monkeypatch.setattr(app_module, 'UPLOAD_FOLDER', upload_dir)
     monkeypatch.setattr(database_module, 'RUNTIME_CONFIG_FILE', str(tmp_path / 'runtime_config.json'))
+    monkeypatch.setattr(database_module, 'RUNTIME_SECRETS_FILE', str(tmp_path / 'runtime_secrets.json'))
     monkeypatch.setenv('DB_TYPE', 'sqlite')
     monkeypatch.setenv('DB_NAME', str(tmp_path / 'test.db'))
 

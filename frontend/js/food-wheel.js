@@ -1,5 +1,5 @@
 /**
- * 足迹 (Footprint) - “今天吃什么” 美食幸运大转盘 (Food Decision Wheel)
+ * 足迹 (Footprint) - “今天吃什么” 寻味轮盘 (Food Decision Wheel)
  * 解决情侣/单人出行世纪难题，基于已打卡足迹与经典菜系随机摇号，搭配礼花动效。
  */
 
@@ -16,6 +16,8 @@ const FoodWheel = {
         { name: '披萨意面', desc: '拉丝芝士与意式浓郁肉酱' },
         { name: '减脂轻食', desc: '羽衣甘蓝、慢烤鸡胸与油醋汁' }
     ],
+
+    quickPicks: ['麻辣烫', '螺蛳粉', '汉堡炸鸡', '烤冷面', '老火锅', '羊肉泡馍', '黄焖鸡', '兰州拉面', '日式寿喜烧', '酸菜鱼'],
 
     isSpinning: false,
 
@@ -115,117 +117,109 @@ const FoodWheel = {
         return candidates.slice(0, 24);
     },
 
-    open() {
-        this.stopSpin();
+    // 候选名称来自用户输入与记录标题，写入 HTML 前必须转义
+    esc(value) {
+        return String(value == null ? '' : value).replace(/[&<>"']/g,
+            char => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[char]));
+    },
+
+    _markup() {
+        const candidates = this.getCandidates();
+        const customCount = candidates.filter(c => c.isCustom).length;
+        const recordCount = candidates.filter(c => c.isRecord).length;
+        const legend = [
+            customCount ? `<span class="fw-legend"><i class="fw-dot"></i>自己加的 ${customCount}</span>` : '',
+            recordCount ? `<span class="fw-legend"><i class="fw-dot"></i>打卡过 ${recordCount}</span>` : ''
+        ].filter(Boolean).join('<span aria-hidden="true">·</span>');
+
+        return `
+            <div class="modal-header">
+                <div class="fw-heading">
+                    <div class="modal-title fw-title" id="food-wheel-title"><span data-icon="dices"></span><span>今天吃什么</span></div>
+                    <div class="fw-subtitle">从你的美食记录和候选池里随机抽一个</div>
+                </div>
+                <button class="modal-close" aria-label="关闭" onclick="FoodWheel.close()">✕</button>
+            </div>
+            <div class="modal-body fw-body">
+                <div class="fw-main">
+                    <!-- 结果舞台：抽到的菜是主角 -->
+                    <div id="wheel-display-card" class="fw-stage is-idle">
+                        <div class="fw-stage-ornament"><span data-icon="dices" data-icon-class="fw-ornament-icon"></span></div>
+                        <div class="fw-stage-kicker"></div>
+                        <div id="wheel-result-name" class="fw-stage-name">还没想好</div>
+                        <div id="wheel-result-desc" class="fw-stage-desc">点一下「随机选一个」，替你拿主意</div>
+                    </div>
+                    <div class="fw-actions">
+                        <button id="btn-spin-wheel" class="btn btn-primary" onclick="FoodWheel.spin()">随机选一个</button>
+                        <button class="btn btn-ghost" onclick="FoodWheel.close()">稍后再选</button>
+                    </div>
+                </div>
+                <div class="fw-side">
+                    <section class="fw-section">
+                        <div class="fw-section-head">加一个候选</div>
+                        <div class="fw-add-row">
+                            <input type="text" id="food-custom-input" class="form-input" placeholder="想吃的餐厅或菜品" maxlength="30" autocomplete="off" onkeydown="if(event.key==='Enter')FoodWheel.addFromInput()">
+                            <button type="button" class="btn btn-ghost" data-focus="input" onclick="FoodWheel.addFromInput()">加入</button>
+                        </div>
+                        <div class="fw-quick">
+                            <span class="fw-quick-label">快捷加入</span>
+                            <div class="fw-quick-list">${this.quickPicks.map(name => `<button type="button" class="fw-quick-item" data-quick="${name}" onclick="FoodWheel.addCustomFood('${name}')">${name}</button>`).join('')}</div>
+                        </div>
+                    </section>
+                    <section class="fw-section">
+                        <div class="fw-section-head">
+                            <span>候选池 <small>${candidates.length} 项</small></span>
+                            <small>${legend}</small>
+                        </div>
+                        <div class="fw-chips" role="list" aria-label="候选池">
+                            ${candidates.map(c => `
+                                <span class="fw-chip${c.isCustom ? ' is-custom' : ''}${c.isRecord ? ' is-record' : ''}" role="listitem" title="${this.esc(c.desc)}">
+                                    ${c.isCustom || c.isRecord ? '<i class="fw-dot" aria-hidden="true"></i>' : ''}
+                                    <span>${this.esc(c.name)}</span>
+                                    ${c.isCustom ? `<button type="button" class="fw-chip-x" data-remove="${c.customIndex}" aria-label="移除 ${this.esc(c.name)}" onclick="FoodWheel.removeCustomFood(${c.customIndex})">×</button>` : ''}
+                                </span>`).join('')}
+                        </div>
+                    </section>
+                </div>
+            </div>`;
+    },
+
+    // 弹窗外壳只创建一次：AppMotion 在打开时记住了 .modal 节点，整块重建会让键盘焦点圈定失效
+    _shell() {
         let modal = document.getElementById('modal-food-wheel');
         if (!modal) {
             modal = document.createElement('div');
             modal.id = 'modal-food-wheel';
             modal.className = 'modal-overlay';
+            modal.innerHTML = '<div class="modal fw-modal"></div>';
             document.body.appendChild(modal);
         }
+        return modal;
+    },
 
-        const candidates = this.getCandidates();
-        const customFoods = this.getCustomFoods();
-
-        modal.innerHTML = `
-            <div class="modal" style="max-width: 520px; text-align: center;">
-                <div class="modal-header">
-                    <div class="modal-title" style="display:flex;align-items:center;gap:8px">
-                        <span data-icon="dices"></span>
-                        <span>今天吃什么</span>
-                    </div>
-                    <button class="modal-close" aria-label="关闭" onclick="FoodWheel.close()">✕</button>
-                </div>
-                <div class="modal-body" style="padding: 24px 20px;">
-                    <div style="font-size: 13px; color: var(--text-sec); margin-bottom: 16px;">
-                        从你的美食记录和候选池里随机选一个
-                    </div>
-
-                    <!-- 动态抽签展示卡片 -->
-                    <div id="wheel-display-card" style="
-                        background: var(--primary-soft);
-                        border: 1px solid var(--border);
-                        border-radius: var(--radius);
-                        padding: 26px 16px;
-                        margin-bottom: 20px;
-                        transition: all 0.3s;
-                    ">
-                        <div id="wheel-result-name" style="font-size: 26px; font-weight: 800; color: var(--primary-strong); margin-bottom: 6px;">
-                            准备就绪
-                        </div>
-                        <div id="wheel-result-desc" style="font-size: 13px; color: var(--text-muted);">
-                            点击下方按钮开始摇号！
-                        </div>
-                    </div>
-
-                    <!-- 按钮控制组 -->
-                    <div style="display: flex; gap: 12px; justify-content: center; margin-bottom: 20px;">
-                        <button id="btn-spin-wheel" class="btn btn-primary" style="padding: 12px 36px; font-size: 15px; font-weight: 600;" onclick="FoodWheel.spin()">
-                            随机选一个
-                        </button>
-                        <button class="btn btn-ghost" onclick="FoodWheel.close()">
-                            稍后再选
-                        </button>
-                    </div>
-
-                    <!-- 自定义添加美食区域 -->
-                    <div style="background: var(--bg-elevated); border: 1px dashed rgba(245, 158, 11, 0.4); border-radius: var(--radius-sm); padding: 14px 16px; margin-bottom: 18px; text-align: left;">
-                        <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px;">
-                            <div style="font-size: 13px; font-weight: 700; color: var(--primary-strong); display: flex; align-items: center; gap: 6px;">
-                                <span data-icon="plus"></span><span>自己加一个候选</span>
-                            </div>
-                            <span style="font-size: 11px; color: var(--text-muted);">支持随心加入爱吃菜品或餐厅</span>
-                        </div>
-                        <div style="display: flex; gap: 8px; margin-bottom: 10px;">
-                            <input type="text" id="food-custom-input" class="form-input" placeholder="输入你想吃的餐厅/菜品（如: 螺蛳粉、黄焖鸡、楼下老火锅...）" style="flex: 1; font-size: 13px; padding: 8px 12px;" onkeypress="if(event.key==='Enter')FoodWheel.addFromInput()">
-                            <button class="btn btn-primary btn-sm" style="white-space: nowrap; padding: 0 16px;" onclick="FoodWheel.addFromInput()">
-                                加入转盘
-                            </button>
-                        </div>
-                        <div style="display: flex; flex-wrap: wrap; gap: 5px; align-items: center;">
-                            <span style="font-size: 11px; color: var(--text-muted);">快捷添加</span>
-                            ${['麻辣烫', '螺蛳粉', '汉堡炸鸡', '烤冷面', '老火锅', '羊肉泡馍', '黄焖鸡', '兰州拉面', '日式寿喜烧', '酸菜鱼'].map(name => `
-                                <button type="button" class="btn btn-xs btn-ghost" style="padding: 2px 8px; font-size: 11px; border-radius: 999px; background: rgba(255,255,255,0.06); border: 1px solid var(--border);" onclick="FoodWheel.addCustomFood('${name}')">
-                                    +${name}
-                                </button>
-                            `).join('')}
-                        </div>
-                    </div>
-
-                    <!-- 备选池标签流 -->
-                    <div style="text-align: left;">
-                        <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px;">
-                            <div style="font-size: 12px; font-weight: 700; color: var(--text-muted);">
-                                当前候选池 (${candidates.length} 项):
-                            </div>
-                            ${customFoods.length > 0 ? `
-                                <span style="font-size: 11px; color: var(--primary-strong); font-weight: 600;">含 ${customFoods.length} 个自定义候选</span>
-                            ` : ''}
-                        </div>
-                        <div style="display: flex; flex-wrap: wrap; gap: 6px; max-height: 120px; overflow-y: auto; padding: 2px;">
-                            ${candidates.map(c => `
-                                <span style="
-                                    font-size: 11px;
-                                    padding: 4px 10px;
-                                    background: ${c.isCustom ? 'rgba(245, 158, 11, 0.16)' : 'var(--bg-elevated)'};
-                                    border: 1px solid ${c.isCustom ? 'var(--primary)' : 'var(--border)'};
-                                    color: ${c.isCustom ? 'var(--primary-strong)' : 'var(--text)'};
-                                    border-radius: 999px;
-                                    display: inline-flex;
-                                    align-items: center;
-                                    gap: 6px;
-                                ">
-                                    <span>${c.name}</span>
-                                    ${c.isCustom ? `<span style="cursor: pointer; opacity: 0.75; font-weight: 800; padding: 0 2px;" onclick="event.stopPropagation();FoodWheel.removeCustomFood(${c.customIndex})" title="从候选池删除此自定义项">✕</span>` : ''}
-                                </span>
-                            `).join('')}
-                        </div>
-                    </div>
-                </div>
-            </div>
-        `;
+    _render(modal) {
+        modal.firstElementChild.innerHTML = this._markup();
         if (window.AppIcons) AppIcons.renderAll(modal);
+    },
+
+    open() {
+        this.stopSpin();
+        const modal = this._shell();
+        if (modal.classList.contains('active')) {
+            // 已打开：只刷新内容，不重播入场动画，并把键盘焦点还给刚才操作的控件
+            const active = document.activeElement;
+            let refocus = null;
+            if (modal.contains(active)) {
+                if (active.id) refocus = () => document.getElementById(active.id);
+                else if (active.dataset.focus === 'input') refocus = () => document.getElementById('food-custom-input');
+                else if (active.dataset.quick) refocus = () => modal.querySelector(`.fw-quick-item[data-quick="${active.dataset.quick}"]`);
+                else if (active.classList.contains('fw-chip-x')) refocus = () => modal.querySelector('.fw-chip-x') || document.getElementById('btn-spin-wheel');
+            }
+            this._render(modal);
+            if (refocus) refocus().focus({ preventScroll: true });
+            return;
+        }
+        this._render(modal);
         if (window.AppMotion) AppMotion.setDialogState(modal, true, { dismiss: () => this.close() });
         else modal.classList.add('active');
     },
@@ -237,6 +231,22 @@ const FoodWheel = {
         else modal?.classList.remove('active');
     },
 
+    // 让菜名尽量排成一行：中文没有词边界，折行会断在词中间。按文本宽度与舞台宽度的一次测量
+    // 算出 2px 一档的适配字号；小于 20px 的下限时不再缩小，交给自动折行
+    fitName(nameEl) {
+        const stage = nameEl.parentElement;
+        if (!stage) return;
+        const style = getComputedStyle(stage);
+        const available = stage.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight);
+        nameEl.style.removeProperty('font-size');
+        nameEl.style.whiteSpace = 'nowrap';
+        const base = parseFloat(getComputedStyle(nameEl).fontSize);
+        const widthPerPx = (nameEl.scrollWidth + 1) / base;
+        nameEl.style.whiteSpace = '';
+        const fitted = Math.floor(available / widthPerPx / 2) * 2;
+        if (fitted < base) nameEl.style.fontSize = `${Math.max(fitted, 20)}px`;
+    },
+
     stopSpin() {
         clearTimeout(this.spinTimer);
         this.isSpinning = false;
@@ -244,26 +254,37 @@ const FoodWheel = {
 
     spin() {
         if (this.isSpinning) return;
-        this.isSpinning = true;
-
         const candidates = this.getCandidates();
         const displayCard = document.getElementById('wheel-display-card');
         const nameEl = document.getElementById('wheel-result-name');
         const descEl = document.getElementById('wheel-result-desc');
         const btn = document.getElementById('btn-spin-wheel');
+        if (!candidates.length || !displayCard || !nameEl || !descEl || !btn) return;
 
+        this.isSpinning = true;
         btn.disabled = true;
         btn.textContent = '正在挑选…';
+        // 关掉菜名的过渡：滚动过程中字号不渐变，且计算样式在类名切换的同一帧内即时生效（fitName 依赖它测量）
+        nameEl.style.setProperty('transition', 'none', 'important');
+        displayCard.classList.remove('is-idle');
+        displayCard.classList.add('is-rolling');
+        displayCard.querySelector('.fw-stage-ornament')?.remove();
+        // 滚动过程中不朗读，停稳后再播报结果
+        nameEl.setAttribute('aria-live', 'off');
+
+        const show = current => {
+            nameEl.textContent = current.name;
+            this.fitName(nameEl);
+            descEl.textContent = current.desc;
+        };
 
         let count = 0;
         const totalSpins = 10;
         let speed = 48;
 
         const rollStep = () => {
-            const randomIndex = Math.floor(Math.random() * candidates.length);
-            const current = candidates[randomIndex];
-            nameEl.textContent = current.name;
-            descEl.textContent = current.desc;
+            const current = candidates[Math.floor(Math.random() * candidates.length)];
+            show(current);
 
             count++;
             const reduced = window.AppMotion?.reduced;
@@ -275,18 +296,26 @@ const FoodWheel = {
                 this.isSpinning = false;
                 btn.disabled = false;
                 btn.textContent = '再选一次';
+                displayCard.classList.remove('is-rolling');
+                displayCard.classList.add('is-result');
+                displayCard.querySelector('.fw-stage-kicker').textContent =
+                    current.isCustom ? '你加的候选' : current.isRecord ? '打卡过的店' : '就吃这个';
+                nameEl.setAttribute('aria-live', 'polite');
 
-                // 礼花与高亮效果
-                if (!reduced && typeof confetti === 'function') {
-                    confetti({
-                        particleCount: 26,
-                        spread: 55,
-                        origin: { y: 0.6 },
-                        colors: ['#B95D38', '#337767', '#A5752B', '#B85E6B']
-                    });
+                if (!reduced) {
+                    nameEl.animate([{ opacity: .2, transform: 'translateY(5px)' }, { opacity: 1, transform: 'none' }],
+                        { duration: 320, easing: 'cubic-bezier(.22, 1, .36, 1)' });
+                    displayCard.animate([{ transform: 'scale(.985)' }, { transform: 'scale(1)' }], { duration: 240, easing: 'ease-out' });
+                    if (typeof confetti === 'function') {
+                        confetti({
+                            particleCount: 26,
+                            spread: 55,
+                            origin: { y: 0.6 },
+                            colors: ['#B95D38', '#337767', '#A5752B', '#B85E6B']
+                        });
+                    }
                 }
-                if (!reduced) displayCard.animate([{ transform: 'scale(.985)' }, { transform: 'scale(1)' }], { duration: 240, easing: 'ease-out' });
-                toast(`今晚吃：${nameEl.textContent}`);
+                toast(`今晚吃：${current.name}`);
             }
         };
 

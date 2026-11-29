@@ -11,8 +11,8 @@ from backend.auth import login_required
 from backend.helpers import (
     get_record_store, load_records, get_storage_provider,
     get_map_provider, map_key_configured, allowed_file,
-    save_upload_file, normalize_record_payload, DB_TYPE,
-    get_runtime_config
+    save_upload_file, normalize_record_payload, check_upload_allowed, DB_TYPE,
+    get_runtime_config, _is_safe_url
 )
 
 misc_bp = Blueprint('misc', __name__)
@@ -48,15 +48,14 @@ def get_stats():
 
 @misc_bp.route('/api/health', methods=['GET'])
 def health_check():
-    """健康检查接口（无需认证，供容器探针使用）"""
-    return jsonify({
-        'status': 'ok',
-        'timestamp': datetime.now().isoformat(),
-        'map_provider': get_map_provider(),
-        'map_configured': map_key_configured(),
-        'storage_provider': get_storage_provider(),
-        'db_type': os.environ.get('DB_TYPE', DB_TYPE)
-    })
+    """健康检查接口（无需认证，供容器探针使用）：只暴露状态，并真实探活存储。"""
+    try:
+        healthy = get_record_store().health()
+    except Exception:
+        healthy = False
+    if not healthy:
+        return jsonify({'status': 'error'}), 503
+    return jsonify({'status': 'ok'})
 
 
 @misc_bp.route('/api/cities', methods=['GET'])
@@ -174,6 +173,15 @@ def generate_story():
     data = request.get_json(silent=True) or {}
     record_ids = data.get('record_ids', [])
     style = data.get('style', 'travel')
+
+    caller_base = (data.get('api_base') or '').strip() if isinstance(data.get('api_base'), str) else ''
+    caller_key = (data.get('api_key') or '').strip() if isinstance(data.get('api_key'), str) else ''
+    if caller_base:
+        # 自定义 api_base 必须自带 Key 且为公网地址：防止把站内 AI 密钥发往调用方指定的主机（SSRF/密钥外泄）
+        if not caller_key:
+            return jsonify({'error': '自定义 api_base 时必须同时提供 api_key'}), 400
+        if not _is_safe_url(caller_base):
+            return jsonify({'error': 'api_base 必须是公网 http(s) 地址'}), 400
     
     store = get_record_store()
     owner_id = g.current_user['user_id']
@@ -237,6 +245,9 @@ def upload_batch_photos():
         return jsonify({'error': '没有文件'}), 400
     
     files = request.files.getlist('files')
+    quota_error = check_upload_allowed(g.current_user['user_id'], len(files))
+    if quota_error:
+        return jsonify({'error': quota_error}), 413
     mode = request.form.get('mode', 'travel')
     title = request.form.get('title', '批量导入')
     

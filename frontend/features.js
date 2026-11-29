@@ -854,12 +854,16 @@ var ShareModule = {
 var ExpenseModule = {
     expenses: [],
     categories: ['交通', '住宿', '餐饮', '门票', '购物', '其他'],
-    categoryIcons: { '交通': '🚗', '住宿': '🏨', '餐饮': '🍜', '门票': '🎫', '购物': '🛍️', '其他': '📦' },
+    categoryIcons: { '交通': 'plane', '住宿': 'briefcase', '餐饮': 'utensils', '门票': 'stamp', '购物': 'package', '其他': 'layers' },
 
     load: function(callback) {
         var self = this;
-        featureFetch('/api/expenses').then(function(r) { return r.json(); }).then(function(data) {
-            self.expenses = data || [];
+        featureFetch('/api/expenses').then(function(r) {
+            // 未登录（401）等非 2xx 响应的 JSON 是错误对象而非数组，必须回落到本地数据
+            if (!r.ok) throw new Error('HTTP ' + r.status);
+            return r.json();
+        }).then(function(data) {
+            self.expenses = Array.isArray(data) ? data : [];
             if (callback) callback();
         }).catch(function() {
             // 离线模式：从 localStorage 读取
@@ -872,23 +876,57 @@ var ExpenseModule = {
         localStorage.setItem('footprint_expenses', JSON.stringify(this.expenses));
     },
 
+    // 统一处理响应：非 2xx 时 reject 出带 status 的 Error，用于区分“服务端明确拒绝”与“无后端/断网”
+    _request: function(url, options) {
+        return featureFetch(url, options).then(function(r) {
+            return r.json().catch(function() { return null; }).then(function(body) {
+                if (r.ok) return body;
+                var err = new Error((body && body.error) || ('HTTP ' + r.status));
+                err.status = r.status;
+                throw err;
+            });
+        });
+    },
+
+    // 仅以下情形视为离线/无后端，允许先落本地：底层网络中断（无 status）、浏览器离线、静态托管下接口不存在（404/405）。
+    // 服务端明确返回的其他状态码一律如实报错，绝不静默伪装成功
+    _isOffline: function(err) {
+        return !err || !err.status || !navigator.onLine || err.status === 404 || err.status === 405;
+    },
+
+    // 已登录用户的离线变更进入 Outbox，联网后由 SyncEngine 补传
+    _enqueue: function(mutation) {
+        if (typeof authState === 'undefined' || !authState.token) return;
+        if (window.FootprintDB && typeof FootprintDB.addToOutbox === 'function') {
+            FootprintDB.addToOutbox(mutation);
+        }
+    },
+
     add: function(data, callback) {
         var self = this;
-        featureFetch('/api/expenses', {
+        // 先生成客户端 ID：在线时服务端按此 ID 幂等入库，离线时同一 ID 进入 Outbox，补传重试不会产生重复账单
+        var local = Object.assign({}, data, {
+            id: 'exp_' + Date.now() + '_' + Math.random().toString(36).slice(2, 8),
+            date: data.date || new Date().toISOString().slice(0, 10)
+        });
+        self._request('/api/expenses', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify(data)
-        }).then(function(r) { return r.json(); }).then(function(expense) {
-            self.expenses.unshift(expense);
+            body: JSON.stringify(local)
+        }).then(function(expense) {
+            self.expenses.unshift(expense || local);
             self._saveLocal();
             if (callback) callback();
             toast('✅ 已添加');
-        }).catch(function() {
+        }).catch(function(err) {
+            if (!self._isOffline(err)) {
+                toast(err.status === 401 ? '登录已失效，请重新登录' : ('添加失败: ' + err.message));
+                return;
+            }
             // 离线模式：本地生成记录
-            data.id = 'exp_' + Date.now() + '_' + Math.random().toString(36).slice(2, 8);
-            data.date = data.date || new Date().toISOString().slice(0, 10);
-            self.expenses.unshift(data);
+            self.expenses.unshift(local);
             self._saveLocal();
+            self._enqueue({ action: 'add_expense', recordId: local.id, payload: local });
             if (callback) callback();
             toast('✅ 已添加（本地）');
         });
@@ -896,17 +934,24 @@ var ExpenseModule = {
 
     remove: function(id) {
         var self = this;
-        featureFetch('/api/expenses/' + id, { method: 'DELETE' }).then(function() {
-            self.expenses = self.expenses.filter(function(e) { return e.id !== id; });
-            self._saveLocal();
-            self.render();
-            toast('已删除');
-        }).catch(function() {
-            self.expenses = self.expenses.filter(function(e) { return e.id !== id; });
-            self._saveLocal();
-            self.render();
-            toast('已删除（本地）');
+        self._request('/api/expenses/' + encodeURIComponent(id), { method: 'DELETE' }).then(function() {
+            self._afterRemove(id, '已删除');
+        }).catch(function(err) {
+            if (err.status === 404) { self._afterRemove(id, '已删除'); return; } // 云端已不存在，视为删除完成
+            if (!self._isOffline(err)) {
+                toast(err.status === 401 ? '登录已失效，请重新登录' : ('删除失败: ' + err.message));
+                return;
+            }
+            self._afterRemove(id, '已删除（本地）');
+            self._enqueue({ action: 'delete_expense', recordId: id });
         });
+    },
+
+    _afterRemove: function(id, message) {
+        this.expenses = this.expenses.filter(function(e) { return e.id !== id; });
+        this._saveLocal();
+        this.render();
+        toast(message);
     },
 
     addFromForm: function() {
@@ -942,12 +987,12 @@ var ExpenseModule = {
 
         container.innerHTML = '' +
             '<div style="text-align:center;padding:16px 0">' +
-            '  <div style="font-size:36px;font-weight:800;background:var(--gradient);-webkit-background-clip:text;-webkit-text-fill-color:transparent">¥' + total.toFixed(2) + '</div>' +
+            '  <div style="font-size:36px;font-weight:700;font-family:var(--font-display);color:var(--primary-strong)">¥' + total.toFixed(2) + '</div>' +
             '  <div style="font-size:13px;color:var(--text-muted)">总费用</div>' +
             '</div>' +
             '<div style="display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-bottom:16px">' +
             Object.keys(byCategory).map(function(cat) {
-                return '<div class="stat-card"><div style="font-size:20px">' + (self.categoryIcons[cat] || '📦') + '</div>' +
+                return '<div class="stat-card"><span data-icon="' + (self.categoryIcons[cat] || 'layers') + '"></span>' +
                     '<div style="font-size:16px;font-weight:700;color:var(--primary);margin-top:4px">¥' + byCategory[cat].toFixed(0) + '</div>' +
                     '<div style="font-size:11px;color:var(--text-muted)">' + safeEscape(cat) + '</div></div>';
             }).join('') +
@@ -957,7 +1002,7 @@ var ExpenseModule = {
             '  <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px">' +
             '    <input type="number" class="form-input" id="expense-amount" placeholder="金额">' +
             '    <select class="form-select" id="expense-category">' +
-            this.categories.map(function(c) { return '<option value="' + safeEscape(c) + '">' + (self.categoryIcons[c] || '') + ' ' + safeEscape(c) + '</option>'; }).join('') +
+            this.categories.map(function(c) { return '<option value="' + safeEscape(c) + '">' + safeEscape(c) + '</option>'; }).join('') +
             '    </select>' +
             '  </div>' +
             '  <input type="text" class="form-input" id="expense-desc" placeholder="备注" style="margin-top:8px">' +
@@ -967,13 +1012,14 @@ var ExpenseModule = {
             (this.expenses.length === 0 ? '<div style="text-align:center;padding:20px;color:var(--text-muted)">暂无费用记录</div>' :
             this.expenses.map(function(e) {
                 return '<div class="list-item">' +
-                    '<div class="list-icon">' + (self.categoryIcons[e.category] || '📦') + '</div>' +
+                    '<div class="list-icon"><span data-icon="' + (self.categoryIcons[e.category] || 'layers') + '"></span></div>' +
                     '<div class="list-content"><div class="list-title">' + safeEscape(e.description || e.category) + '</div>' +
                     '<div class="list-desc">' + safeEscape(e.category) + ' · ' + safeEscape(e.date || '') + '</div></div>' +
                     '<div style="font-size:15px;font-weight:600;color:var(--primary)">¥' + (e.amount || 0).toFixed(2) + '</div>' +
                     '<div class="list-action" onclick="ExpenseModule.remove(\'' + safeEscape(e.id) + '\')">✕</div></div>';
             }).join('')) +
             '</div>';
+        if (window.AppIcons) AppIcons.renderAll(container);
     }
 };
 

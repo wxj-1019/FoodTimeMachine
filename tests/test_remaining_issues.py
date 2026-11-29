@@ -55,7 +55,7 @@ def test_password_min_length_8(client):
 
 
 def test_media_owner_level_authorization(client, tmp_path):
-    """测试媒体 Owner 级别鉴权与情侣空间共享访问授权"""
+    """测试媒体 Owner 级别鉴权（情侣空间功能已下线，跨账号一律拒绝）"""
     # 注册用户 A
     reg_a = client.post("/api/auth/register", json={"username": "alice", "password": "password123"})
     token_a = reg_a.get_json()["token"]
@@ -85,21 +85,13 @@ def test_media_owner_level_authorization(client, tmp_path):
     res_a = client.get(f"/uploads/{filename}?token={media_token_a}")
     assert res_a.status_code == 200
 
-    # Bob 访问被拒绝 403 Forbidden
+    # Bob 访问被拒绝 403 Forbidden；情侣空间已下线，不存在任何跨账号共享授权
     res_b = client.get(f"/uploads/{filename}?token={media_token_b}")
     assert res_b.status_code == 403
 
-    # Alice 发起情侣绑定邀请并由 Bob 接受
-    invite_res = client.post("/api/couple/invite", headers={"Authorization": f"Bearer {token_a}"})
-    assert invite_res.status_code == 200
-    code = invite_res.get_json()["invite_code"]
-
-    bind_res = client.post("/api/couple/bind", headers={"Authorization": f"Bearer {token_b}"}, json={"code": code})
-    assert bind_res.status_code == 200
-
-    # 绑定后，Bob 访问 Alice 的媒体文件成功授权 200 OK
-    res_b_after = client.get(f"/uploads/{filename}?token={media_token_b}")
-    assert res_b_after.status_code == 200
+    # 下线的情侣空间接口不再存在
+    assert client.post("/api/couple/invite", headers={"Authorization": f"Bearer {token_a}"}).status_code in (404, 405)
+    assert client.get("/api/couple/status", headers={"Authorization": f"Bearer {token_a}"}).status_code == 404
 
 
 def test_pillow_explicit_80mp_check(client):
@@ -122,20 +114,18 @@ def test_pillow_explicit_80mp_check(client):
 
 
 def test_wechat_mock_login_defaults(client, monkeypatch):
-    """测试微信 Mock 登录在开发与生产环境下的默认行为"""
-    # 默认开发测试环境：Mock 启用
-    cfg_dev = client.get("/api/wechat/config")
-    assert cfg_dev.status_code == 200
-    assert cfg_dev.get_json()["mock_enabled"] is True
+    """微信 Mock 登录默认关闭，只有显式设置 WECHAT_MOCK_LOGIN=true 才启用"""
+    monkeypatch.delenv("WECHAT_MOCK_LOGIN", raising=False)
+    cfg = client.get("/api/wechat/config")
+    assert cfg.status_code == 200
+    assert cfg.get_json()["mock_enabled"] is False
+    assert client.post("/api/wechat/login", json={"code": "mock_code"}).status_code == 400
 
-    # 切换至生产环境：默认 Mock 禁用
-    monkeypatch.setenv("FLASK_ENV", "production")
-    cfg_prod = client.get("/api/wechat/config")
-    assert cfg_prod.status_code == 200
-    assert cfg_prod.get_json()["mock_enabled"] is False
-
-    login_prod = client.post("/api/wechat/login", json={"code": "mock_code"})
-    assert login_prod.status_code == 400
+    monkeypatch.setenv("WECHAT_MOCK_LOGIN", "true")
+    assert client.get("/api/wechat/config").get_json()["mock_enabled"] is True
+    login = client.post("/api/wechat/login", json={"code": "mock_code"})
+    assert login.status_code == 200
+    assert "token" in login.get_json()
 
 
 def test_revision_optimistic_concurrency(client):

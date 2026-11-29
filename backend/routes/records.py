@@ -121,18 +121,31 @@ def import_records():
     if not isinstance(incoming, list):
         return jsonify({'error': '导入数据必须是记录数组'}), 400
 
+    import os as _os
+    max_import = int(_os.environ.get('MAX_IMPORT_RECORDS', '1000') or 1000)
+    if len(incoming) > max_import:
+        return jsonify({'error': f'单次导入最多 {max_import} 条记录，请分批导入'}), 400
+
     store = get_record_store()
     owner_id = g.current_user['user_id']
+
+    # 先完成全部校验与规范化，再动旧数据：避免“删完旧数据才发现某条记录无效”
+    normalized = []
+    for item in incoming:
+        if not isinstance(item, dict):
+            return jsonify({'error': '导入数据包含无效记录（必须是对象）'}), 400
+        title = item.get('title')
+        if not isinstance(title, str) or not title.strip():
+            return jsonify({'error': '导入数据包含无效记录（title 必须是非空字符串）'}), 400
+        normalized.append(normalize_record_payload(item))
+
     if replace:
         for existing in store.list(owner_id=owner_id):
             delete_record_assets(existing)
             store.delete(existing.get('id'), owner_id)
 
     imported = []
-    for item in incoming:
-        if not isinstance(item, dict) or not item.get('title'):
-            continue
-        record = normalize_record_payload(item)
+    for record in normalized:
         if store.get(record['id'], owner_id):
             result = store.update(record['id'], record, owner_id)
         else:

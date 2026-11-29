@@ -41,7 +41,7 @@ def register():
     user_id = uuid.uuid4().hex
     password_hash = hash_password(password)
     user = store.create_user(user_id, username, password_hash)
-    token = generate_token(user_id, username)
+    token = generate_token(user_id, username, user.get('token_version', 0))
     
     return jsonify({
         'message': '注册成功',
@@ -69,7 +69,7 @@ def login():
     if not user or not check_password(password, user['password_hash']):
         return jsonify({'error': '用户名或密码错误'}), 401
     
-    token = generate_token(user['id'], username)
+    token = generate_token(user['id'], username, user.get('token_version', 0))
     return jsonify({
         'token': token,
         'user': {'id': user['id'], 'username': username, 'is_admin': bool(user.get('is_admin'))}
@@ -89,9 +89,53 @@ def get_media_token():
     """获取仅用于媒体访问的短期受限 Token (有效期 15 分钟)"""
     user_id = g.current_user['user_id']
     username = g.current_user['username']
-    media_token = generate_media_token(user_id, username, expiry_minutes=15)
+    media_token = generate_media_token(user_id, username, expiry_minutes=15,
+                                       token_version=g.current_user.get('token_version', 0))
     return jsonify({
         'success': True,
         'media_token': media_token,
         'expires_in': 900
+    })
+
+
+@auth_bp.route('/api/auth/change-password', methods=['POST'])
+@login_required
+def change_password():
+    """修改当前用户密码；成功后其他设备上的旧 Token 全部失效，当前会话换取新 Token。"""
+    data = request.get_json(silent=True) or {}
+    current_password = data.get('currentPassword') or data.get('current_password') or ''
+    new_password = data.get('newPassword') or data.get('new_password') or ''
+
+    if len(new_password) < 8:
+        return jsonify({'error': '新密码长度不能少于 8 个字符'}), 400
+
+    store = get_record_store()
+    user = store.get_user_by_id(g.current_user['user_id'])
+    if not user or not check_password(current_password, user['password_hash']):
+        return jsonify({'error': '当前密码不正确'}), 401
+    if check_password(new_password, user['password_hash']):
+        return jsonify({'error': '新密码不能与当前密码相同'}), 400
+
+    store.update_user_password(user['id'], hash_password(new_password))
+    version = store.bump_token_version(user['id'])
+    return jsonify({
+        'success': True,
+        'message': '密码已更新，其他设备需要重新登录',
+        'token': generate_token(user['id'], user['username'], version),
+    })
+
+
+@auth_bp.route('/api/auth/logout-all', methods=['POST'])
+@login_required
+def logout_all_devices():
+    """退出全部设备：递增 Token 版本使所有旧 Token 失效，当前会话换取新 Token。"""
+    store = get_record_store()
+    user = store.get_user_by_id(g.current_user['user_id'])
+    if not user:
+        return jsonify({'error': '用户不存在'}), 404
+    version = store.bump_token_version(user['id'])
+    return jsonify({
+        'success': True,
+        'message': '已退出全部其他设备',
+        'token': generate_token(user['id'], user['username'], version),
     })

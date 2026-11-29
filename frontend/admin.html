@@ -117,9 +117,7 @@
         .sidebar-title {
             font-size: 16px;
             font-weight: 700;
-            background: linear-gradient(135deg, #3B82F6, #8B5CF6);
-            -webkit-background-clip: text;
-            -webkit-text-fill-color: transparent;
+            color: var(--text);
         }
         .sidebar-subtitle {
             font-size: 11px;
@@ -663,7 +661,7 @@
 
                 <div class="nav-group-title">内容与数据</div>
                 <button type="button" class="nav-item" data-tab="footprints" onclick="switchTab('footprints')"><span class="nav-icon">▧</span><span>足迹记录管理</span></button>
-                <button type="button" class="nav-item" data-tab="love-features" onclick="switchTab('love-features')"><span class="nav-icon">♡</span><span>情侣回忆与数据</span></button>
+                <button type="button" class="nav-item" data-tab="love-features" onclick="switchTab('love-features')"><span class="nav-icon">♡</span><span>专属回忆与扩展数据</span></button>
 
                 <div class="nav-group-title">后端与连接脚手架</div>
                 <button type="button" class="nav-item" data-tab="database" onclick="switchTab('database')"><span class="nav-icon">◉</span><span>数据库脚手架</span></button>
@@ -729,8 +727,17 @@
                             <div class="stat-icon love">💕</div>
                             <div>
                                 <div class="stat-number" id="stat-love-records">0</div>
-                                <div class="stat-label">情侣专属回忆</div>
+                                <div class="stat-label">专属回忆</div>
                             </div>
+                        </div>
+                    </div>
+
+                    <div class="card" id="overview-empty-cta" style="display:none;margin-bottom:24px">
+                        <div class="card-title">还没有记录</div>
+                        <div class="card-desc">从添加第一条食光开始，或把浏览器里已有的数据导入进来。</div>
+                        <div style="display:flex;gap:8px;margin-top:12px;flex-wrap:wrap">
+                            <a class="btn btn-primary btn-sm" href="/">去前台添加记录</a>
+                            <button type="button" class="btn btn-ghost btn-sm" onclick="switchTab('footprints')">导入已有数据</button>
                         </div>
                     </div>
 
@@ -754,11 +761,6 @@
                                     <div style="font-size:12px;color:var(--text-muted)">当前活动图床驱动</div>
                                     <div style="font-size:16px;font-weight:700;margin-top:4px" id="sys-storage-provider">本地上传 (Local)</div>
                                     <div style="font-size:11px;color:var(--text-sec);margin-top:4px" id="sys-upload-disk">文件: 0 个 · 0 MB</div>
-                                </div>
-                                <div style="padding:14px;background:var(--bg-elevated);border-radius:var(--radius-sm);border:1px solid var(--border)">
-                                    <div style="font-size:12px;color:var(--text-muted)">情侣模式运行状态</div>
-                                    <div style="font-size:16px;font-weight:700;margin-top:4px" id="sys-couple-status">未启用</div>
-                                    <div style="font-size:11px;color:var(--text-sec);margin-top:4px">顶层可插拔增强层</div>
                                 </div>
                                 <div style="padding:14px;background:var(--bg-elevated);border-radius:var(--radius-sm);border:1px solid var(--border)">
                                     <div style="font-size:12px;color:var(--text-muted)">前台地图提供商</div>
@@ -822,7 +824,7 @@
                                     <option value="all">🌟 全部足迹 (旅行 + 美食)</option>
                                     <option value="travel">✈️ 旅行探索</option>
                                     <option value="food">🍜 美食寻味</option>
-                                    <option value="love">💕 专属回忆 (仅情侣模式有效)</option>
+                                    <option value="love">💕 专属回忆</option>
                                 </select>
                             </div>
                             <div class="form-group">
@@ -889,7 +891,7 @@
                                 <option value="love">💕 专属回忆</option>
                             </select>
                             <div style="display:flex;gap:6px;margin-left:auto">
-                                <button class="btn btn-ghost btn-sm" onclick="batchTagCouple(true)">💕 批量标记情侣</button>
+                                <button class="btn btn-ghost btn-sm" onclick="batchTagCouple(true)">💕 批量标记为专属回忆</button>
                                 <button class="btn btn-ghost btn-sm" onclick="batchTagCouple(false)">❌ 批量取消标记</button>
                                 <button class="btn btn-danger btn-sm" onclick="batchDeleteRecords()">🗑️ 批量删除</button>
                             </div>
@@ -920,38 +922,6 @@
 
                 <!-- Tab 4: Love & Features CMS -->
                 <section class="tab-panel" id="tab-love-features">
-                    <!-- Couple Mode Global Toggle Card -->
-                    <div class="card" style="border:1px solid rgba(236,72,153,0.3);background:linear-gradient(180deg, rgba(236,72,153,0.05) 0%, transparent 100%);margin-bottom:20px">
-                        <div class="card-header">
-                            <div>
-                                <div class="card-title" style="color:var(--love)">💑 情侣模式 (Couple Mode) 专属增强层</div>
-                                <div class="card-desc">在后台一键开启/关闭。开启后前台主页融入浪漫组件；关闭后主页纯净呈现旅行+美食足迹，数据完好保留。</div>
-                            </div>
-                            <div style="display:flex;align-items:center;gap:12px">
-                                <label class="switch">
-                                    <input type="checkbox" id="admin-couple-toggle" onchange="toggleCoupleModeFromAdmin()">
-                                    <span class="slider love"></span>
-                                </label>
-                                <button class="btn btn-love btn-sm" onclick="saveCoupleModeFromAdmin()">💾 保存情侣配置</button>
-                            </div>
-                        </div>
-                        <div class="form-grid-2" style="margin-top:10px">
-                            <div class="form-group">
-                                <label class="form-label">💕 在一起相恋纪念日</label>
-                                <input type="date" class="form-input" id="admin-together-date">
-                                <div class="form-hint">前台在一起横幅将以此日期计算相爱天数与重要周年</div>
-                            </div>
-                            <div class="form-group">
-                                <label class="form-label">💌 伴侣昵称 / 专属寄语</label>
-                                <input type="text" class="form-input" id="admin-partner-name" placeholder="例如: 亲爱的宝贝 / 属于我们的小天地">
-                                <div class="form-hint">展示于情侣工具箱与纪念手账</div>
-                            </div>
-                        </div>
-
-                        <!-- 双人空间配对协同卡片 -->
-                        <div id="couple-pair-card-container"></div>
-                    </div>
-
                     <div class="feature-subtabs-bar">
                         <button class="feature-subtab-btn active" data-feature="love_notes" onclick="switchFeatureSubtab('love_notes')">💌 恋爱手账</button>
                         <button class="feature-subtab-btn" data-feature="anniversaries" onclick="switchFeatureSubtab('anniversaries')">📅 纪念日</button>
@@ -1023,7 +993,7 @@
                         <div class="card-header">
                             <div>
                                 <div class="card-title">📦 全库数据备份与迁移</div>
-                                <div class="card-desc">将所有足迹记录、情侣手账、纪念日及配置打包备份或恢复</div>
+                                <div class="card-desc">将所有足迹记录、扩展数据及配置打包备份或恢复</div>
                             </div>
                         </div>
                         <div style="display:flex;gap:12px">
@@ -1355,7 +1325,7 @@
                 <div class="form-group">
                     <label style="display:flex;align-items:center;gap:8px;cursor:pointer">
                         <input type="checkbox" id="edit-record-couple" style="accent-color:#EC4899;width:16px;height:16px">
-                        <span style="font-size:13px;font-weight:600;color:var(--love)">💕 标记为情侣专属回忆</span>
+                        <span style="font-size:13px;font-weight:600;color:var(--love)">💕 标记为专属回忆</span>
                     </label>
                 </div>
                 <div class="form-group">
@@ -1420,6 +1390,13 @@
 
     <script>
         // ========== Admin State ==========
+        // 管理表格直接拼 HTML，所有来自记录/功能数据的内容必须先转义
+        function escapeHtml(value) {
+            return String(value == null ? '' : value).replace(/[&<>"']/g, char => ({
+                '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
+            }[char]));
+        }
+
         let adminState = {
             token: localStorage.getItem('footprint_token') || '',
             user: JSON.parse(localStorage.getItem('footprint_user') || 'null'),
@@ -1472,10 +1449,14 @@
                 }
                 const data = await resp.json().catch(() => ({}));
                 if (!resp.ok) {
-                    throw new Error(data.error || data.message || `HTTP ${resp.status}`);
+                    const httpError = new Error(data.error || data.message || `HTTP ${resp.status}`);
+                    httpError.status = resp.status;
+                    throw httpError;
                 }
                 return data;
             } catch (err) {
+                // 服务端已明确拒绝（4xx/5xx）时如实报错，不能伪装成本地保存成功
+                if (err && err.status) throw err;
                 // 本地脱机伪应用模式兜底：从 localStorage 读取与写入
                 console.log('[Admin] 云端不可用，走本地存储:', path);
                 const method = (options.method || 'GET').toUpperCase();
@@ -1554,7 +1535,7 @@
                 overview: '系统总览',
                 layout: '前台排版与布局',
                 footprints: '足迹内容管理',
-                'love-features': '情侣回忆与扩展数据',
+                'love-features': '专属回忆与扩展数据',
                 database: '数据库引擎',
                 storage: '图床与对象存储',
                 wechat: '微信小程序',
@@ -1584,8 +1565,9 @@
                 document.getElementById('sys-db-type').textContent = data.system.db_type.toUpperCase();
                 document.getElementById('sys-storage-provider').textContent = data.system.storage_provider;
                 document.getElementById('sys-upload-disk').textContent = `文件: ${data.system.upload_files} 个 · ${data.system.upload_size_mb} MB`;
-                document.getElementById('sys-couple-status').textContent = data.system.couple_mode ? '💕 已开启' : '关闭';
                 document.getElementById('sys-map-provider').textContent = data.system.map_provider;
+                const emptyCta = document.getElementById('overview-empty-cta');
+                if (emptyCta) emptyCta.style.display = data.records.total === 0 ? '' : 'none';
             } catch (e) {
                 console.error('Failed to load overview:', e);
             }
@@ -1672,30 +1654,30 @@
             tbody.innerHTML = records.map(r => {
                 const isCouple = !!(r.is_couple || r.mode === 'love');
                 const badgeClass = r.mode === 'food' ? 'badge-food' : (r.mode === 'love' ? 'badge-love' : 'badge-travel');
-                const badgeLabel = r.mode === 'food' ? '🍜 美食' : (r.mode === 'love' ? '💕 情侣' : '✈️ 旅行');
+                const badgeLabel = r.mode === 'food' ? '🍜 美食' : (r.mode === 'love' ? '💕 专属回忆' : '✈️ 旅行');
                 const hasGps = (r.latitude !== null && r.latitude !== undefined && r.longitude !== null && r.longitude !== undefined);
                 const thumb = r.images && r.images[0] ? r.images[0] : '';
 
                 return `
                     <tr>
-                        <td><input type="checkbox" class="record-chk" value="${r.id}" onchange="toggleRecordSelect('${r.id}', this.checked)"></td>
+                        <td><input type="checkbox" class="record-chk" value="${escapeHtml(r.id)}" onchange="toggleRecordSelect(this.value, this.checked)"></td>
                         <td>
-                            <img src="${thumb}" style="width:40px;height:40px;border-radius:6px;object-fit:cover;background:var(--border)" onerror="this.src='data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 100 100%22><rect fill=%22%23222%22 width=%22100%22 height=%22100%22/><text y=%2255%22 x=%2250%22 text-anchor=%22middle%22 font-size=%2220%22 fill=%22%23888%22>No</text></svg>'">
+                            <img src="${escapeHtml(thumb)}" style="width:40px;height:40px;border-radius:6px;object-fit:cover;background:var(--border)" onerror="this.src='data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 100 100%22><rect fill=%22%23222%22 width=%22100%22 height=%22100%22/><text y=%2255%22 x=%2250%22 text-anchor=%22middle%22 font-size=%2220%22 fill=%22%23888%22>No</text></svg>'">
                         </td>
-                        <td style="font-weight:600">${r.title || '无标题'}</td>
+                        <td style="font-weight:600">${escapeHtml(r.title || '无标题')}</td>
                         <td>
                             <span class="badge ${badgeClass}">${badgeLabel}</span>
                             ${isCouple && r.mode !== 'love' ? '<span class="badge badge-love">💕 专属回忆</span>' : ''}
                         </td>
                         <td>
-                            <span>${r.location || '-'}</span>
+                            <span>${escapeHtml(r.location || '-')}</span>
                             ${hasGps ? '<span title="包含定位坐标" style="cursor:help">📍</span>' : ''}
                         </td>
-                        <td style="color:var(--text-muted)">${r.date || '-'}</td>
+                        <td style="color:var(--text-muted)">${escapeHtml(r.date || '-')}</td>
                         <td>${r.rating ? `⭐ ${r.rating}` : (r.price ? `¥${r.price}` : '-')}</td>
                         <td style="text-align:right">
-                            <button class="btn btn-ghost btn-sm" onclick="editRecord('${r.id}')">编辑</button>
-                            <button class="btn btn-danger btn-sm" onclick="deleteRecord('${r.id}')">删除</button>
+                            <button class="btn btn-ghost btn-sm" data-id="${escapeHtml(r.id)}" onclick="editRecord(this.dataset.id)">编辑</button>
+                            <button class="btn btn-danger btn-sm" data-id="${escapeHtml(r.id)}" onclick="deleteRecord(this.dataset.id)">删除</button>
                         </td>
                     </tr>
                 `;
@@ -1772,7 +1754,7 @@
                     await api(`/api/records/${id}`, { method: 'PUT', body: JSON.stringify(r) }).catch(() => {});
                 }
             }
-            toast(tagValue ? '💕 已批量标记为情侣回忆' : '已取消情侣标记');
+            toast(tagValue ? '💕 已批量标记为专属回忆' : '已取消专属回忆标记');
             await loadFootprints();
             await loadOverviewData();
         }
@@ -1924,8 +1906,8 @@
                 thead.innerHTML = `<th>内容</th><th>记录时间</th><th style="text-align:right">操作</th>`;
                 tbody.innerHTML = items.length ? items.map((it, idx) => `
                     <tr>
-                        <td>${it.content || ''}</td>
-                        <td style="color:var(--text-muted)">${it.date || '-'}</td>
+                        <td>${escapeHtml(it.content || '')}</td>
+                        <td style="color:var(--text-muted)">${escapeHtml(it.date || '-')}</td>
                         <td style="text-align:right"><button class="btn btn-danger btn-sm" onclick="deleteFeatureItem(${idx})">删除</button></td>
                     </tr>
                 `).join('') : `<tr><td colspan="3" style="text-align:center;color:var(--text-muted)">暂无笔记</td></tr>`;
@@ -1933,8 +1915,8 @@
                 thead.innerHTML = `<th>纪念日名称</th><th>日期</th><th style="text-align:right">操作</th>`;
                 tbody.innerHTML = items.length ? items.map((it, idx) => `
                     <tr>
-                        <td style="font-weight:600">${it.name || ''}</td>
-                        <td>${it.date || ''}</td>
+                        <td style="font-weight:600">${escapeHtml(it.name || '')}</td>
+                        <td>${escapeHtml(it.date || '')}</td>
                         <td style="text-align:right"><button class="btn btn-danger btn-sm" onclick="deleteFeatureItem(${idx})">删除</button></td>
                     </tr>
                 `).join('') : `<tr><td colspan="3" style="text-align:center;color:var(--text-muted)">暂无纪念日</td></tr>`;
@@ -1943,8 +1925,8 @@
                 tbody.innerHTML = items.length ? items.map((it, idx) => `
                     <tr>
                         <td><input type="checkbox" ${it.done ? 'checked' : ''} onchange="toggleWishStatus(${idx})"></td>
-                        <td style="${it.done ? 'text-decoration:line-through;color:var(--text-muted)' : 'font-weight:600'}">${it.title || ''}</td>
-                        <td style="color:var(--text-muted)">${it.date || '-'}</td>
+                        <td style="${it.done ? 'text-decoration:line-through;color:var(--text-muted)' : 'font-weight:600'}">${escapeHtml(it.title || '')}</td>
+                        <td style="color:var(--text-muted)">${escapeHtml(it.date || '-')}</td>
                         <td style="text-align:right"><button class="btn btn-danger btn-sm" onclick="deleteFeatureItem(${idx})">删除</button></td>
                     </tr>
                 `).join('') : `<tr><td colspan="4" style="text-align:center;color:var(--text-muted)">暂无心愿</td></tr>`;
@@ -1952,7 +1934,7 @@
                 thead.innerHTML = `<th>食材名称</th><th style="text-align:right">操作</th>`;
                 tbody.innerHTML = items.length ? items.map((it, idx) => `
                     <tr>
-                        <td style="font-weight:600">🥬 ${it}</td>
+                        <td style="font-weight:600">🥬 ${escapeHtml(it)}</td>
                         <td style="text-align:right"><button class="btn btn-danger btn-sm" onclick="deleteFeatureItem(${idx})">删除</button></td>
                     </tr>
                 `).join('') : `<tr><td colspan="2" style="text-align:center;color:var(--text-muted)">暂无食材</td></tr>`;
@@ -1960,8 +1942,8 @@
                 thead.innerHTML = `<th>标题 / 计划</th><th>日期</th><th style="text-align:right">操作</th>`;
                 tbody.innerHTML = items.length ? items.map((it, idx) => `
                     <tr>
-                        <td style="font-weight:600">${it.title || it.content || it}</td>
-                        <td style="color:var(--text-muted)">${it.date || '-'}</td>
+                        <td style="font-weight:600">${escapeHtml(it.title || it.content || it)}</td>
+                        <td style="color:var(--text-muted)">${escapeHtml(it.date || '-')}</td>
                         <td style="text-align:right"><button class="btn btn-danger btn-sm" onclick="deleteFeatureItem(${idx})">删除</button></td>
                     </tr>
                 `).join('') : `<tr><td colspan="3" style="text-align:center;color:var(--text-muted)">暂无项目</td></tr>`;
@@ -2261,43 +2243,8 @@
             }
         }
 
-        // ========== Couple Mode Config ==========
-        async function loadCoupleConfig() {
-            try {
-                const config = await api('/api/config');
-                if (config) {
-                    document.getElementById('admin-couple-toggle').checked = !!config.coupleMode;
-                    document.getElementById('admin-together-date').value = config.togetherDate || '';
-                    document.getElementById('admin-partner-name').value = config.partnerName || '';
-                }
-                if (window.CouplePair) {
-                    await CouplePair.fetchStatus();
-                    CouplePair.renderCard('couple-pair-card-container');
-                }
-            } catch (e) {
-                console.error(e);
-            }
-        }
 
-        async function toggleCoupleModeFromAdmin() {
-            const isEnabled = document.getElementById('admin-couple-toggle').checked;
-            toast(isEnabled ? '💕 已开启情侣模式，请点击保存生效' : '已关闭情侣模式，请点击保存生效');
-        }
 
-        async function saveCoupleModeFromAdmin() {
-            const payload = {
-                coupleMode: document.getElementById('admin-couple-toggle').checked,
-                togetherDate: document.getElementById('admin-together-date').value,
-                partnerName: document.getElementById('admin-partner-name').value.trim()
-            };
-            try {
-                await api('/api/config', { method: 'POST', body: JSON.stringify(payload) });
-                toast('✅ 情侣模式配置已保存！刷新前台即刻生效');
-                await loadOverviewData();
-            } catch (e) {
-                toast('❌ 保存情侣配置失败: ' + e.message);
-            }
-        }
 
         // ========== Modal Utilities ==========
         function openModal(modalId) {
@@ -2324,8 +2271,12 @@
             const cfg = JSON.parse(localStorage.getItem('footprint_config') || '{}');
             cfg.mapProvider = provider;
             cfg.mapKey = key;
+            cfg[`${provider}Key`] = key;  // 前端加载器读取的是 <provider>Key
             localStorage.setItem('footprint_config', JSON.stringify(cfg));
-            toast('✅ 地图设置已保存');
+            // 写回服务端，其他设备登录后才能拿到同一份地图配置
+            api('/api/config', { method: 'POST', body: JSON.stringify({ mapProvider: provider, [`${provider}Key`]: key }) })
+                .then(() => toast('✅ 地图设置已保存并同步'))
+                .catch(err => toast('⚠️ 已保存在本机，云端同步失败: ' + (err.message || err)));
         }
 
         function testSettingsMapKey() {
@@ -2351,11 +2302,6 @@
                 records: JSON.parse(localStorage.getItem('footprint_data') || '[]'),
                 config: JSON.parse(localStorage.getItem('footprint_config') || '{}'),
                 features: JSON.parse(localStorage.getItem('footprint_features') || '{}'),
-                couple: {
-                    coupleMode: localStorage.getItem('couple_mode'),
-                    togetherDate: localStorage.getItem('together_date'),
-                    partnerName: localStorage.getItem('partner_name')
-                },
                 exportedAt: new Date().toISOString()
             };
             const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
@@ -2380,11 +2326,6 @@
                         if (data.records) localStorage.setItem('footprint_data', JSON.stringify(data.records));
                         if (data.config) localStorage.setItem('footprint_config', JSON.stringify(data.config));
                         if (data.features) localStorage.setItem('footprint_features', JSON.stringify(data.features));
-                        if (data.couple) {
-                            if (data.couple.coupleMode) localStorage.setItem('couple_mode', data.couple.coupleMode);
-                            if (data.couple.togetherDate) localStorage.setItem('together_date', data.couple.togetherDate);
-                            if (data.couple.partnerName) localStorage.setItem('partner_name', data.couple.partnerName);
-                        }
                         toast('📥 数据导入成功，刷新页面生效');
                         setTimeout(() => location.reload(), 1200);
                     } catch { toast('❌ 导入失败，JSON 格式错误'); }
@@ -2397,7 +2338,7 @@
         async function clearAllSettings() {
             const ok1 = (window.AppDialog) ? await AppDialog.confirm({
                 title: '清除全部本地数据',
-                message: '⚠️ 确定清除所有本地数据？包含足迹记录、系统配置、情侣数据。此操作不可恢复！',
+                message: '⚠️ 确定清除所有本地数据？包含足迹记录、系统配置、扩展数据。此操作不可恢复！',
                 danger: true,
                 confirmText: '下一步确认'
             }) : confirm('⚠️ 确定清除所有本地数据？此操作不可恢复！');
@@ -2408,7 +2349,7 @@
                 message: '🚨 再次确认：所有数据都将从浏览器永久抹除！建议提前导出备份。确定要清空吗？',
                 danger: true,
                 confirmText: '永久清空'
-            }) : confirm('🚨 再次确认：所有足迹记录、配置、情侣数据都将永久删除！');
+            }) : confirm('🚨 再次确认：所有足迹记录、配置、扩展数据都将永久删除！');
             if (!ok2) return;
 
             ['footprint_data', 'footprint_config', 'footprint_features', 'couple_mode', 'together_date', 'partner_name', 'travel_plans', 'wishes', 'ingredients', 'anniversaries', 'love_notes'].forEach(k => localStorage.removeItem(k));
@@ -2419,7 +2360,8 @@
         function loadSettingsConfig() {
             const cfg = JSON.parse(localStorage.getItem('footprint_config') || '{}');
             if (cfg.mapProvider) selectSettingsMap(cfg.mapProvider);
-            if (cfg.mapKey) { const el = document.getElementById('settings-map-key'); if (el) el.value = cfg.mapKey; }
+            const mapKeyValue = cfg[`${cfg.mapProvider || 'amap'}Key`] || cfg.mapKey;
+            if (mapKeyValue) { const el = document.getElementById('settings-map-key'); if (el) el.value = mapKeyValue; }
             if (cfg.apiBase) { const el = document.getElementById('settings-api-base'); if (el) el.value = cfg.apiBase; }
         }
 
@@ -2432,7 +2374,6 @@
 
             await loadOverviewData();
             await loadLayoutConfig();
-            await loadCoupleConfig();
             await loadWeChatConfig();
 
             // 支持 URL 参数跳转到指定 Tab（如 settings.html 重定向过来的 ?tab=settings）
@@ -2446,7 +2387,6 @@
         window.addEventListener('DOMContentLoaded', initAdmin);
     </script>
     <script src="js/dialog.js"></script>
-    <script src="js/couple-pair.js"></script>
     <script src="js/icons.js"></script>
 </body>
 </html>

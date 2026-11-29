@@ -230,3 +230,84 @@ def test_legacy_db_admin_backfill(tmp_path):
     second = store.get_user_by_id('u2')
     assert first['is_admin'] == 1   # 最早用户回填为管理员
     assert second['is_admin'] == 0
+
+
+def test_backup_includes_expenses_and_share_links(client, auth_header):
+    """全量备份应包含费用与分享链接，并可在恢复时重建；冲突记录如实上报。"""
+    import io as _io
+    import json as _json
+    import zipfile as _zipfile
+
+    record = client.post('/api/records', headers=auth_header, json={
+        'id': 'backup_record_01', 'mode': 'food', 'title': '备份餐厅', 'amount': 1,
+    })
+    assert record.status_code == 201, record.data
+    expense = client.post('/api/expenses', headers=auth_header, json={
+        'id': 'backup_expense_01', 'amount': 66.5, 'category': '餐饮', 'description': '备份费用',
+    })
+    assert expense.status_code == 201, expense.data
+    share = client.post('/api/share-links', headers=auth_header, json={'password': 'backup123'})
+    assert share.status_code == 201, share.data
+    token = _json.loads(share.data)['token']
+
+    backup = client.get('/api/admin/backup/full', headers=auth_header)
+    assert backup.status_code == 200
+    archive = _zipfile.ZipFile(_io.BytesIO(backup.data))
+    names = archive.namelist()
+    assert {'records.json', 'features.json', 'expenses.json', 'share_links.json'} <= set(names)
+    manifest = _json.loads(archive.read('manifest.json'))
+    assert manifest['expense_count'] == 1 and manifest['share_link_count'] == 1
+
+    # 清空数据后恢复
+    assert client.delete('/api/records/backup_record_01', headers=auth_header).status_code == 200
+    assert client.delete('/api/expenses/backup_expense_01', headers=auth_header).status_code == 200
+    assert client.delete(f'/api/share-links/{token}', headers=auth_header).status_code == 200
+
+    restore = client.post(
+        '/api/admin/restore/full',
+        headers=auth_header,
+        data={'file': (_io.BytesIO(backup.data), 'backup.zip')},
+        content_type='multipart/form-data',
+    )
+    assert restore.status_code == 200, restore.data
+    body = _json.loads(restore.data)
+    assert body['records_restored'] == 1
+    assert body['expenses_restored'] == 1
+    # 分享链接采用软删除保留审计，因此已存在的链接不会被重复创建
+    assert body['share_links_restored'] == 0
+    assert body['skipped_records'] == []
+
+    assert client.get('/api/records/backup_record_01', headers=auth_header).status_code == 200
+    expenses = _json.loads(client.get('/api/expenses', headers=auth_header).data)
+    assert [e['id'] for e in expenses] == ['backup_expense_01']
+    # 被撤销（软删除）的链接保持撤销状态，恢复不会悄悄复活它
+    assert client.post(f'/api/share/{token}', json={'password': 'backup123'}).status_code == 404
+
+    # 再次恢复：已存在的记录/费用/分享均被跳过，不会重复
+    again = _json.loads(client.post(
+        '/api/admin/restore/full',
+        headers=auth_header,
+        data={'file': (_io.BytesIO(backup.data), 'backup.zip')},
+        content_type='multipart/form-data',
+    ).data)
+    assert again['expenses_restored'] == 0 and again['share_links_restored'] == 0
+    assert len(_json.loads(client.get('/api/expenses', headers=auth_header).data)) == 1
+
+    # 构造一份带新令牌的备份：验证分享链接的创建路径（保留密码哈希）
+    template = _json.loads(archive.read('share_links.json'))[0]
+    fresh_link = dict(template, token='restored_token_01', revoked=False, expires_at=None)
+    crafted = _io.BytesIO()
+    with _zipfile.ZipFile(crafted, 'w', _zipfile.ZIP_DEFLATED) as zf:
+        for name in names:
+            if name == 'share_links.json':
+                zf.writestr(name, _json.dumps([fresh_link], ensure_ascii=False))
+            elif name != 'manifest.json':
+                zf.writestr(name, archive.read(name))
+    restore_new = _json.loads(client.post(
+        '/api/admin/restore/full',
+        headers=auth_header,
+        data={'file': (_io.BytesIO(crafted.getvalue()), 'backup.zip')},
+        content_type='multipart/form-data',
+    ).data)
+    assert restore_new['share_links_restored'] == 1
+    assert client.post('/api/share/restored_token_01', json={'password': 'backup123'}).status_code == 200

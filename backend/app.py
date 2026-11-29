@@ -20,7 +20,8 @@ from flask_limiter.util import get_remote_address
 from backend.auth import get_current_user
 from backend.helpers import (
     FRONTEND_DIR, UPLOAD_FOLDER, METADATA_FILE,
-    get_record_store, get_map_provider, map_key_configured, get_storage_provider
+    get_record_store, get_map_provider, map_key_configured, get_storage_provider,
+    prune_couple_config
 )
 from backend.database import create_record_store
 from backend.routes import register_blueprints
@@ -84,6 +85,33 @@ def create_app():
         if store is not None and hasattr(store, 'close'):
             store.close()
 
+    # 已下线的情侣空间功能：清理遗留配置（一次性）
+    try:
+        prune_couple_config()
+    except Exception:
+        pass
+
+    # 首个请求执行一次维护：把旧版本遗留的无主数据归属给最早的管理员
+    _ownerless_claimed = False
+
+    @app.before_request
+    def claim_ownerless_on_startup():
+        nonlocal _ownerless_claimed
+        if _ownerless_claimed:
+            return None
+        _ownerless_claimed = True
+        try:
+            store = get_record_store()
+            users = store.list_users() if hasattr(store, 'list_users') else []
+            admins = [user for user in users if user.get('is_admin')]
+            if admins and hasattr(store, 'claim_orphan_data'):
+                claimed = store.claim_orphan_data(admins[0]['id'])
+                if claimed:
+                    app.logger.info('已将 %s 条无主数据归属给管理员 %s', claimed, admins[0].get('username'))
+        except Exception as exc:
+            app.logger.warning('无主数据归属检查失败: %s', exc)
+        return None
+
     # 注册路由蓝图
     register_blueprints(app)
 
@@ -92,10 +120,12 @@ def create_app():
 
     # 页面路由（不在蓝图中，直接在 app 上）
     @app.route('/')
+    @limiter.exempt
     def index():
         return send_from_directory(FRONTEND_DIR, 'index.html')
 
     @app.route('/<path:filename>')
+    @limiter.exempt
     def serve_static(filename):
         return send_from_directory(FRONTEND_DIR, filename)
 
@@ -126,12 +156,12 @@ def _apply_rate_limits(app, limiter):
     limits = {
         'auth.register': "5 per minute",
         'auth.login': "10 per minute",
+        'auth.change_password': "5 per minute",
+        'auth.logout_all_devices': "3 per minute",
         'upload.upload_image': "20 per minute",
         'upload.upload_batch': "20 per minute",
         'upload.validate_image_url': "30 per minute",
         'misc.upload_batch_photos': "20 per minute",
-        'couple.pair_couple': "10 per minute",
-        'couple.create_couple_invite': "10 per minute",
         'geocode.nearby_restaurants': "30 per minute",
         'share.create_share_link': "10 per minute",
         'share.get_share_data': "60 per minute",

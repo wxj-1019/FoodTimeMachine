@@ -1,7 +1,7 @@
 # 足迹 (Footprint) 全栈架构设计与二次开发底座指南
 
 > **版本**：v1.0.0 (Official Release)  
-> **定位**：聚焦“旅行探索 + 美食寻味”的生活方式足迹记录平台，内置情侣双人协同空间，支持纯本地免装离线桌面伪应用与云端生产级全栈部署。
+> **定位**：聚焦“旅行探索 + 美食寻味”的生活方式足迹记录平台，支持纯本地免装离线桌面伪应用与云端生产级全栈部署。
 
 ---
 
@@ -25,7 +25,6 @@ flowchart TD
         AuthBP["🔑 鉴权路由 (auth.py)"]
         RecordsBP["📍 足迹路由 (records.py)"]
         AdminBP["📊 后台CMS路由 (admin.py)"]
-        CoupleBP["💕 双人配对路由 (couple.py)"]
         FeaturesBP["🧩 扩展特性路由 (features.py)"]
         UploadBP["📸 多图床上传 (upload.py)"]
     end
@@ -51,7 +50,6 @@ flowchart TD
 ### 核心设计原则
 1. **主页永远聚焦“旅行 + 美食”**：
    - 旅行与美食是天然共存的生活方式主题，构成了平台最核心的第一视觉与打卡主线；
-   - **情侣模式收敛于后台管理**：作为高阶增值层，默认不喧宾夺主，在后台开启并配对后，前台才动态激活情侣专属工具组与双人甜蜜元素。
 2. **极简零依赖与双模自适应**：
    - **免安装纯本地伪应用**：双击 `启动足迹-本地模式.bat` 或在没有 Python/服务端的环境下直接打开 `index.html`，底层自动切换至 `LocalFallbackEngine`，照片自动转为 Base64 本地安全存储，开箱即用；
    - **全栈生产模式**：启动后端时自动开启多用户物理隔离、双人浪漫配对、对象存储直传与 PostgreSQL 高可用持久化。
@@ -66,13 +64,12 @@ flowchart TD
 ```
 frontend/
 ├── index.html               # 前台单页宿主应用 (SPA)
-├── admin.html               # 网页管理后台 (排版定制、足迹CMS、情侣配置、数据库/图床监控)
+├── admin.html               # 网页管理后台 (排版定制、足迹CMS、数据库/图床监控)
 ├── settings.html            # 个人偏好设置与系统配置
 ├── css/
 │   ├── base.css             # 现代化 Design Tokens、色彩系统与 Lucide SVG 图标样式
 │   ├── components.css       # 模态框、按钮组与瑞士排版数据看板
 │   ├── map.css              # 地图容器与点亮图层样式
-│   └── couple.css           # 浪漫情侣主题与动态倒计时组件样式
 └── js/
     ├── state.js             # 全局响应式状态机与本地缓存驱动
     ├── api.js               # 智能双模引擎：优先云端，离线时无缝降级为纯本地持久化
@@ -88,7 +85,6 @@ frontend/
     ├── badges.js            # 旅行家 8 阶成就勋章体系与成长进度
     ├── packing-list.js      # 出游行李准备清单 (证件/数码/洗护/常备药)
     ├── love-capsule.js      # 情侣大日子里程碑倒数日与未来时光胶囊
-    └── couple-pair.js       # 双人空间 6 位邀请码生成与配对管理组件
 ```
 
 ---
@@ -109,18 +105,11 @@ backend/
 ├── helpers.py              # EXIF 提取、安全过滤、分页与数据规约
 └── routes/
     ├── records.py          # 足迹的核心增删改查、批量导入与导出
-    ├── couple.py           # 双人空间邀请码生成、绑定配对、解绑与状态查询
     ├── admin.py            # 管理后台概览、前台排版配置、数据库/存储健康探针
-    ├── features.py         # 扩展业务特性 (动态支持 couple_space_id 空间共享)
+    ├── features.py         # 扩展业务特性（按用户隔离存储）
     ├── upload.py           # 图片多图床上传与反向代理
     └── wechat.py           # 微信小程序专属静默登录与配置接口
 ```
-
-### 双人情侣空间数据协同协议
-- **用户表扩展**：用户具备 `partner_id`（绑定的伴侣 ID）与 `couple_space_id`（浪漫空间命名空间）；
-- **动态特性隔离**：
-  - 常规旅行与个人足迹以 `user_id` 为边界隔离；
-  - 当访问情侣专属特性（`anniversaries`, `love_notes`, `date_plans`, `couple_tasks`, `wishes`, `love_capsules`）且处于配对状态时，自动以 `couple_space_id` 作为存储主体，**实现双人任何一方记录，对方实时自动同步**。
 
 ### 媒体资产安全与访问控制
 - **Owner 级别资产登记**：用户上传图片时，自动在媒体资产表 (`media_assets`) 中登记文件与所有者归属；
@@ -180,7 +169,7 @@ ALLOWED_FEATURES = {
     'pet_logs',   # 新增的宠物记录特性
 }
 ```
-此时无需修改任何数据库 DDL，系统自动完成多用户隔离存储或情侣双向同步！
+此时无需修改任何数据库 DDL，系统自动完成多用户隔离存储！
 
 ---
 

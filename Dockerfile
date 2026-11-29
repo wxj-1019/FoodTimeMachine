@@ -29,13 +29,18 @@ ENV PATH=/root/.local/bin:$PATH
 COPY backend/ ./backend/
 COPY frontend/ ./frontend/
 
-# 创建上传和数据目录
-RUN mkdir -p backend/uploads /app/data
+# 创建上传和数据目录，并以非 root 用户运行
+RUN mkdir -p backend/uploads /app/data \
+    && groupadd --gid 10001 app \
+    && useradd --uid 10001 --gid app --no-create-home --shell /usr/sbin/nologin app \
+    && chown -R app:app /app
 
 # 设置环境变量
 ENV FLASK_APP=backend/app.py
 ENV FLASK_ENV=production
 ENV PYTHONUNBUFFERED=1
+
+USER app
 
 # 暴露端口
 EXPOSE 5000

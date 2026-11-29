@@ -1,5 +1,5 @@
 // Service Worker for PWA
-const CACHE_NAME = 'footprint-v19-search-paging';
+const CACHE_NAME = 'footprint-v24-uiux-batch3';
 const APP_SHELL = [
     './',
     './index.html',
@@ -11,17 +11,12 @@ const APP_SHELL = [
     './manifest.json',
     './css/base.css',
     './css/components.css',
-    './css/couple.css',
     './css/map.css',
     './css/design-system.css',
     './css/home.css',
     './css/admin.css',
     './css/share.css',
     './css/guide.css',
-    './js/api.js',
-    './js/state.js',
-    './js/ui.js',
-    './js/map.js',
     './js/i18n.js',
     './js/storage.js',
     './js/replay.js',
@@ -32,7 +27,6 @@ const APP_SHELL = [
     './js/nearby-food.js',
     './js/food-rank.js',
     './js/share-link.js',
-    './js/couple-pair.js',
     './js/globe-conquest.js',
     './js/passport.js',
     './js/badges.js',

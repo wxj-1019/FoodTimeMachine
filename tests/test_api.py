@@ -72,6 +72,7 @@ def client(tmp_path, monkeypatch):
     monkeypatch.setattr(app_module, 'UPLOAD_FOLDER', upload_dir)
 
     monkeypatch.setattr(database_module, 'RUNTIME_CONFIG_FILE', str(tmp_path / 'runtime_config.json'))
+    monkeypatch.setattr(database_module, 'RUNTIME_SECRETS_FILE', str(tmp_path / 'runtime_secrets.json'))
     monkeypatch.setenv('DB_TYPE', 'sqlite')
     monkeypatch.setenv('DB_NAME', str(tmp_path / 'test.db'))
     # helpers 模块顶部的 os.makedirs(UPLOAD_FOLDER, exist_ok=True) 在 import 时已对旧路径执行,
@@ -555,6 +556,7 @@ class TestConfigAPI:
             data=json.dumps({
                 'mapProvider': 'amap',
                 'amapKey': 'test-key',
+                'aiApiKey': 'sk-should-be-redacted',
                 'storageProvider': 'local',
                 'unknownKey': 'ignored'
             }),
@@ -564,8 +566,11 @@ class TestConfigAPI:
         assert response.status_code == 200
         data = json.loads(response.data)
         assert data['message'] == '配置已保存'
-        assert data['config']['amapKey'] == '***'
+        # 地图 Key 是客户端凭据（浏览器必须拿到才能加载地图），其余密钥仍然脱敏
+        assert data['config']['amapKey'] == 'test-key'
+        assert data['config']['aiApiKey'] == '***'
         assert 'unknownKey' not in data['config']
+        assert 'unknownKey' in data['ignored']
 
     def test_save_runtime_config_no_auth(self, client):
         """测试未认证时保存配置应返回401"""
@@ -575,33 +580,6 @@ class TestConfigAPI:
             content_type='application/json'
         )
         assert response.status_code == 401
-
-    def test_save_couple_mode_config(self, client, auth_header):
-        """测试保存情侣模式配置 (coupleMode, togetherDate, partnerName)"""
-        response = client.post(
-            '/api/config',
-            data=json.dumps({
-                'coupleMode': True,
-                'togetherDate': '2024-05-20',
-                'partnerName': '小明'
-            }),
-            content_type='application/json',
-            headers=auth_header
-        )
-        assert response.status_code == 200
-        data = json.loads(response.data)
-        assert data['config']['coupleMode'] is True
-        assert data['config']['togetherDate'] == '2024-05-20'
-        assert data['config']['partnerName'] == '小明'
-
-        # GET config to verify persistence
-        get_resp = client.get('/api/config', headers=auth_header)
-        assert get_resp.status_code == 200
-        get_data = json.loads(get_resp.data)
-        assert get_data['coupleMode'] is True
-        assert get_data['togetherDate'] == '2024-05-20'
-        assert get_data['partnerName'] == '小明'
-
 
 class TestBulkDataAPI:
     """批量数据管理测试"""

@@ -4,7 +4,7 @@
 from flask import Blueprint, request, jsonify, g
 
 from backend.auth import login_required
-from backend.helpers import allowed_file, save_upload_file, fetch_image_url_safe, get_record_store
+from backend.helpers import allowed_file, save_upload_file, fetch_image_url_safe, get_record_store, check_upload_allowed
 
 upload_bp = Blueprint('upload', __name__)
 
@@ -22,7 +22,11 @@ def upload_image():
     
     if not allowed_file(file.filename):
         return jsonify({'error': '不支持的文件类型'}), 400
-    
+
+    quota_error = check_upload_allowed(g.current_user['user_id'], 1)
+    if quota_error:
+        return jsonify({'error': quota_error}), 413
+
     result, error = save_upload_file(file)
     if error:
         return jsonify(error), 400
@@ -42,6 +46,10 @@ def upload_batch():
         return jsonify({'error': '没有文件'}), 400
     
     files = request.files.getlist('files')
+    quota_error = check_upload_allowed(g.current_user['user_id'], len(files))
+    if quota_error:
+        return jsonify({'error': quota_error}), 413
+
     results = []
     store = get_record_store()
     

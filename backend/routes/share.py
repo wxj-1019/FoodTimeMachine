@@ -10,7 +10,7 @@ from datetime import datetime, timedelta
 from flask import Blueprint, request, jsonify, send_from_directory, g
 
 from backend import helpers
-from backend.auth import login_required, hash_password, check_password
+from backend.auth import login_required, hash_password, check_password, sign_share_media, verify_share_media
 from backend.helpers import get_record_store
 
 share_bp = Blueprint('share', __name__)
@@ -85,8 +85,8 @@ def create_share_link():
     high_score_only = bool(data.get('highScoreOnly', False))
 
     password = (data.get('password') or '').strip()
-    if password and len(password) < 4:
-        return jsonify({'error': '分享密码至少 4 位'}), 400
+    if password and len(password) < 8:
+        return jsonify({'error': '分享密码至少 8 位'}), 400
     password_hash = hash_password(password) if password else None
 
     try:
@@ -145,12 +145,23 @@ def get_share_data(token):
         return jsonify({'error': '密码错误', 'need_password': True}), 401
 
     owner = store.get_user_by_id(link['owner_id'])
+    records = _filtered_records(link)
+    media_expires_at = None
+    if link.get('password_hash'):
+        # 密码只在这里校验一次；图片改用短时效签名令牌，密码不再进入 URL。
+        media_expires_at = (datetime.now() + timedelta(hours=12)).isoformat()
+        if link.get('expires_at'):
+            media_expires_at = min(media_expires_at, link['expires_at'])
+        signed = sign_share_media(token, media_expires_at)
+        for record in records:
+            record['images'] = [f'{url}?mt={signed}' for url in record.get('images', [])]
     return jsonify({
         'success': True,
         'owner_name': owner.get('username') if owner else '',
         'mode_filter': link.get('mode_filter') or 'all',
         'high_score_only': bool(link.get('high_score_only')),
-        'records': _filtered_records(link)
+        'media_expires_at': media_expires_at,
+        'records': records
     })
 
 
@@ -162,16 +173,15 @@ def share_media(token, filename):
     if not _share_is_accessible(link):
         return jsonify({'error': '分享不存在或已失效'}), 404
 
-    # 带密码的分享，图片请求需携带相同密码（img 标签无法 POST 的折衷）
+    # 带密码的分享只接受后端签发的短期签名令牌，不再接受 URL 中的明文密码。
     if link.get('password_hash'):
-        pw = request.args.get('pw', '')
-        if not check_password(pw, link['password_hash']):
-            return jsonify({'error': '密码错误'}), 401
+        if not verify_share_media(token, request.args.get('mt', '')):
+            return jsonify({'error': '分享媒体令牌无效或已过期'}), 401
 
-    # 安全校验：文件名必须被该 owner 的（过滤后）记录引用，防越权遍历
+    # 安全校验：文件名必须被该分享（过滤后）的记录引用，防越权遍历
     filename = os.path.basename(filename)
     referenced = set()
-    for r in store.list(owner_id=link['owner_id']):
+    for r in _filtered_records(link):
         for url in (r.get('images') or []):
             referenced.add(os.path.basename(str(url).split('?')[0]))
     if filename not in referenced:

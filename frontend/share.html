@@ -25,6 +25,7 @@
             <span class="eyebrow">A SHARED FOOD TIME</span>
             <h1 class="display-title" id="page-title">来自好友的食光</h1>
             <p id="page-subtitle">照片、味道与地点，组成一份值得被温柔翻阅的记忆。</p>
+            <p id="share-expiry" style="display:none;font-size:12px;color:var(--text-muted);margin-top:6px"></p>
         </header>
         <div id="content" aria-live="polite"><div class="share-state" role="status"><div class="share-state-inner"><div class="share-state-icon">◌</div><h2>正在翻开食光相册</h2><p>美好值得稍等片刻。</p></div></div></div>
         <footer class="share-footer">由食光机 FoodTimeMachine 提供<br>无需登录，仅展示分享者选择的内容</footer>
@@ -47,7 +48,6 @@
             let records = [];
             let galleryRecord = 0;
             let galleryIndex = 0;
-            let sharePassword = '';
 
             const esc = value => String(value == null ? '' : value).replace(/[&<>"']/g,
                 char => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[char]));
@@ -60,7 +60,9 @@
             }
             function updateThemeButton() {
                 const dark = document.documentElement.dataset.theme === 'dark';
-                document.getElementById('share-theme-btn').textContent = dark ? '☀' : '☾';
+                const themeBtn = document.getElementById('share-theme-btn');
+                themeBtn.innerHTML = '<span data-icon="' + (dark ? 'sun' : 'moon') + '"></span>';
+                if (window.AppIcons) AppIcons.renderAll(themeBtn);
             }
             document.getElementById('share-theme-btn').addEventListener('click', () => {
                 const next = document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark';
@@ -74,21 +76,25 @@
                 if (retry) document.getElementById('share-retry').addEventListener('click', () => loadShare());
             }
 
-            function imageUrl(url) {
-                if (!sharePassword || url.includes('pw=')) return url;
-                return `${url}${url.includes('?') ? '&' : '?'}pw=${encodeURIComponent(sharePassword)}`;
-            }
-
+            // 带密码的分享：后端在解锁后返回带短期签名令牌（?mt=）的图片地址，密码本身不进入 URL
             function render(data) {
                 records = data.records || [];
                 const modeName = { food: '美食寻味', travel: '旅行探索', love: '专属回忆' };
                 document.getElementById('page-subtitle').textContent = `${data.owner_name || '好友'}的${modeName[data.mode_filter] || ''}食光 · 共 ${records.length} 条${data.high_score_only ? ' · 仅高分' : ''}`;
+                const expiryEl = document.getElementById('share-expiry');
+                if (expiryEl && data.media_expires_at) {
+                    const expires = new Date(data.media_expires_at);
+                    if (!isNaN(expires)) {
+                        expiryEl.textContent = '图片链接将于 ' + expires.toLocaleString() + ' 失效';
+                        expiryEl.style.display = '';
+                    }
+                } else if (expiryEl) { expiryEl.style.display = 'none'; }
                 if (!records.length) { stateView('◇', '相册还是空的', '分享者暂时没有可展示的足迹。'); return; }
                 content.innerHTML = `<section class="share-album" aria-label="分享的足迹">${records.map((record, recordIndex) => {
                     const images = record.images || [];
                     const mode = modeName[record.mode] || '食光';
-                    const cover = images.length ? `<img src="${esc(imageUrl(images[0]))}" alt="${esc(record.title)}">` : `<div class="share-cover-fallback"><span data-icon="${record.mode === 'travel' ? 'compass' : 'utensils'}"></span></div>`;
-                    const thumbnails = images.length > 1 ? `<div class="share-thumbnails">${images.map((url, imageIndex) => `<button type="button" class="share-thumbnail" data-record="${recordIndex}" data-image="${imageIndex}" aria-label="查看第 ${imageIndex + 1} 张照片"><img src="${esc(imageUrl(url))}" alt=""></button>`).join('')}</div>` : '';
+                    const cover = images.length ? `<img src="${esc(images[0])}" alt="${esc(record.title)}">` : `<div class="share-cover-fallback"><span data-icon="${record.mode === 'travel' ? 'compass' : 'utensils'}"></span></div>`;
+                    const thumbnails = images.length > 1 ? `<div class="share-thumbnails">${images.map((url, imageIndex) => `<button type="button" class="share-thumbnail" data-record="${recordIndex}" data-image="${imageIndex}" aria-label="查看第 ${imageIndex + 1} 张照片"><img src="${esc(url)}" alt=""></button>`).join('')}</div>` : '';
                     return `<article class="share-card">
                         <button type="button" class="share-cover" data-record="${recordIndex}" data-image="0" aria-label="浏览 ${esc(record.title)} 的照片">${cover}${images.length ? `<span class="share-photo-count">${images.length} 张照片</span>` : ''}</button>
                         <div class="share-info"><span class="share-badge">${esc(mode)}</span><h2 class="share-title">${esc(record.title)}</h2>
@@ -116,7 +122,7 @@
                     const response = await fetch(`/api/share/${encodeURIComponent(token)}`, {
                         method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(password ? { password } : {})
                     });
-                    if (response.status === 200) { sharePassword = password; render(await response.json()); return; }
+                    if (response.status === 200) { render(await response.json()); return; }
                     if (response.status === 401) { showPasswordPanel(password ? '密码不正确，请再试一次。' : ''); return; }
                     stateView('○', '食光链接已失效', '它可能已被撤销或超过有效期。');
                 } catch (error) { stateView('↻', '暂时无法连接', '请检查网络后再试一次。', true); }
@@ -128,7 +134,7 @@
                 if (!images.length) return;
                 galleryIndex = (galleryIndex + images.length) % images.length;
                 const image = document.getElementById('gallery-image');
-                image.src = imageUrl(images[galleryIndex]);
+                image.src = images[galleryIndex];
                 image.alt = `${record.title} · 第 ${galleryIndex + 1} 张照片`;
                 document.getElementById('gallery-caption').textContent = `${record.title} · ${galleryIndex + 1} / ${images.length}`;
             }

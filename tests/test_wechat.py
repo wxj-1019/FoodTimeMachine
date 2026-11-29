@@ -16,7 +16,8 @@ class TestWeChatAPI:
         assert 'configured' in data
         assert 'mock_enabled' in data
 
-    def test_wechat_login_mock(self, client):
+    def test_wechat_login_mock(self, client, monkeypatch):
+        monkeypatch.setenv('WECHAT_MOCK_LOGIN', 'true')
         resp = client.post(
             '/api/wechat/login',
             data=json.dumps({'code': 'mock_code'}),
@@ -28,17 +29,16 @@ class TestWeChatAPI:
         assert 'token' in data
         assert data['user']['username'] == '微信体验用户'
 
-    def test_wechat_login_empty_payload(self, client):
+    def test_wechat_login_empty_payload_denied_by_default(self, client, monkeypatch):
+        monkeypatch.delenv('WECHAT_MOCK_LOGIN', raising=False)
         resp = client.post(
             '/api/wechat/login',
             data=json.dumps({}),
             content_type='application/json'
         )
-        assert resp.status_code == 200
-        data = json.loads(resp.data)
-        # 默认在无 AppID 时沙盒体验接管
-        assert data['success'] is True
-        assert 'token' in data
+        # 空凭证不得换取 Token；沙盒登录必须显式开启
+        assert resp.status_code == 400
+        assert 'token' not in json.loads(resp.data)
 
     def test_wechat_login_real_flow_creates_user(self, client):
         """测试真实 AppID/Secret 校验与用户创建逻辑（覆盖 create_user 参数签名）"""

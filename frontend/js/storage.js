@@ -5,6 +5,16 @@
  * - SyncEngine: 离线 Outbox 突变队列与后台自动重试同步。
  */
 
+// 入队时所属的账号：换账号登录后，避免把 A 的离线变更同步进 B 的空间（FootprintDB 与 SyncEngine 共用）
+function currentOwnerId() {
+    try {
+        const user = JSON.parse(localStorage.getItem('footprint_user') || 'null');
+        return (user && user.id) || null;
+    } catch {
+        return null;
+    }
+}
+
 // ========== 1. IndexedDB 存储引擎 ==========
 const FootprintDB = (() => {
     const DB_NAME = 'footprint_storage_v1';
@@ -185,9 +195,11 @@ const FootprintDB = (() => {
     async function addToOutbox(mutation) {
         const item = {
             id: mutation.id || `outbox_${Date.now()}_${Math.random().toString(36).substr(2, 6)}`,
-            action: mutation.action, // 'create' | 'update' | 'delete'
-            recordId: mutation.recordId,
+            action: mutation.action, // 'create' | 'update' | 'delete' | 'sync_feature' | 'add_expense' | 'delete_expense'
+            recordId: mutation.recordId || null,
+            featureKey: mutation.featureKey || null,
             payload: mutation.payload || null,
+            ownerId: mutation.ownerId || currentOwnerId(),
             createdAt: mutation.createdAt || new Date().toISOString(),
             retryCount: 0,
             status: 'pending', // 'pending' | 'failed'
@@ -505,79 +517,111 @@ const SyncEngine = (() => {
         if (isSyncing) return { inProgress: true };
         if (typeof apiFetchImpl !== 'function') return { error: 'No apiFetch' };
 
-        const pending = await FootprintDB.getPendingOutbox();
-        if (!pending || pending.length === 0) return { syncedCount: 0, remaining: 0 };
-
+        // 在首个 await 之前上锁：并发调用（如 online 事件与手动同步同时触发）只会有一个真正推送
         isSyncing = true;
-        let successCount = 0;
+        try {
+            const pending = await FootprintDB.getPendingOutbox();
+            if (!pending || pending.length === 0) return { syncedCount: 0, remaining: 0 };
 
-        console.log(`[SyncEngine] 检测到 ${pending.length} 项离线待同步记录，正在尝试同步至云端...`);
+            let successCount = 0;
+            const ownerId = currentOwnerId();
+            const JSON_HEADERS = { 'Content-Type': 'application/json' };
 
-        for (const item of pending) {
-            try {
-                if (item.action === 'create' && item.payload) {
-                    await apiFetchImpl('/api/records', {
-                        method: 'POST',
-                        headers: { 'Content-Type': 'application/json' },
-                        body: JSON.stringify(item.payload)
-                    });
-                } else if (item.action === 'update' && item.payload && item.recordId) {
-                    await apiFetchImpl(`/api/records/${item.recordId}`, {
-                        method: 'PUT',
-                        headers: { 'Content-Type': 'application/json' },
-                        body: JSON.stringify(item.payload)
-                    });
-                } else if (item.action === 'delete' && item.recordId) {
-                    await apiFetchImpl(`/api/records/${item.recordId}`, {
-                        method: 'DELETE'
-                    });
-                } else if (item.action === 'sync_feature' && item.featureKey && item.payload) {
-                    await apiFetchImpl(`/api/features/${item.featureKey}`, {
-                        method: 'PUT',
-                        headers: { 'Content-Type': 'application/json' },
-                        body: JSON.stringify(item.payload)
-                    });
-                }
+            console.log(`[SyncEngine] 检测到 ${pending.length} 项离线待同步记录，正在尝试同步至云端...`);
 
-                await FootprintDB.removeOutbox(item.id);
-                successCount++;
-            } catch (err) {
-                console.warn(`[SyncEngine] 同步项目 ${item.id} 失败:`, err.message);
-
-                // 幂等处理：如果云端返回 404 且操作是删除，说明云端已经不存在该记录，安全视为同步完成并从队列移除
-                if (err.status === 404 && item.action === 'delete') {
+            for (const item of pending) {
+                // 旧版本入队时丢失了 featureKey 的 sync_feature 无法安全重放，直接移除避免永久滞留队列
+                if (item.action === 'sync_feature' && !item.featureKey) {
+                    console.warn(`[SyncEngine] 项目 ${item.id} 缺少 featureKey，已跳过并移除`);
                     await FootprintDB.removeOutbox(item.id);
-                    successCount++;
                     continue;
                 }
+                // 其他账号离线期间留下的变更不随当前账号同步，保留在队列中待原账号登录后处理
+                if (item.ownerId && ownerId && item.ownerId !== ownerId) continue;
 
-                item.retryCount = (item.retryCount || 0) + 1;
-                item.lastError = err.message || String(err);
-                item.lastAttemptAt = new Date().toISOString();
+                try {
+                    if (item.action === 'create' && item.payload) {
+                        await apiFetchImpl('/api/records', {
+                            method: 'POST',
+                            headers: JSON_HEADERS,
+                            body: JSON.stringify(item.payload)
+                        });
+                    } else if (item.action === 'update' && item.payload && item.recordId) {
+                        await apiFetchImpl(`/api/records/${item.recordId}`, {
+                            method: 'PUT',
+                            headers: JSON_HEADERS,
+                            body: JSON.stringify(item.payload)
+                        });
+                    } else if (item.action === 'delete' && item.recordId) {
+                        await apiFetchImpl(`/api/records/${item.recordId}`, {
+                            method: 'DELETE'
+                        });
+                    } else if (item.action === 'sync_feature' && item.payload) {
+                        await apiFetchImpl(`/api/features/${item.featureKey}`, {
+                            method: 'PUT',
+                            headers: JSON_HEADERS,
+                            body: JSON.stringify(item.payload)
+                        });
+                    } else if (item.action === 'add_expense' && item.payload) {
+                        // 服务端按 payload.id 幂等入库，重复补传不会产生重复账单
+                        await apiFetchImpl('/api/expenses', {
+                            method: 'POST',
+                            headers: JSON_HEADERS,
+                            body: JSON.stringify(item.payload)
+                        });
+                    } else if (item.action === 'delete_expense' && item.recordId) {
+                        await apiFetchImpl(`/api/expenses/${encodeURIComponent(item.recordId)}`, {
+                            method: 'DELETE'
+                        });
+                    }
 
-                // 区分可重试错误与永久失败：
-                // 4xx 业务错误（除 408 超时、429 限流外）或重试超过 5 次，标记为 failed，避免无限重试阻塞
-                const isClientBusinessError = err.status && err.status >= 400 && err.status < 500 && err.status !== 408 && err.status !== 429;
-                if (item.retryCount >= 5 || isClientBusinessError) {
-                    item.status = 'failed';
-                    console.error(`[SyncEngine] 项目 ${item.id} 无法自动同步，已标记为失败:`, item.lastError);
-                }
+                    await FootprintDB.removeOutbox(item.id);
+                    successCount++;
+                } catch (err) {
+                    console.warn(`[SyncEngine] 同步项目 ${item.id} 失败:`, err.message);
 
-                if (FootprintDB.updateOutbox) {
-                    await FootprintDB.updateOutbox(item);
-                }
+                    // 幂等处理：如果云端返回 404 且操作是删除，说明云端已经不存在该记录，安全视为同步完成并从队列移除
+                    if (err.status === 404 && (item.action === 'delete' || item.action === 'delete_expense')) {
+                        await FootprintDB.removeOutbox(item.id);
+                        successCount++;
+                        continue;
+                    }
 
-                // 如果遇到认证失效或网络再次中断，暂停本次同步流程
-                if (err.status === 401 || err.isNetworkError || (typeof navigator !== 'undefined' && !navigator.onLine)) {
-                    break;
+                    // 401（未登录 / 登录已失效）不是变更本身的问题：不计入重试次数，保持 pending 等登录后继续
+                    const isAuthError = err.status === 401;
+                    if (!isAuthError) {
+                        item.retryCount = (item.retryCount || 0) + 1;
+                        item.lastAttemptAt = new Date().toISOString();
+                    }
+                    item.lastError = err.message || String(err);
+
+                    // 区分可重试错误与永久失败：
+                    // 401、408 超时、429 限流、网络中断与 5xx 均可重试；
+                    // 其余 4xx 业务错误或重试超过 5 次，标记为 failed，避免无限重试阻塞
+                    const isClientBusinessError = err.status && err.status >= 400 && err.status < 500
+                        && err.status !== 401 && err.status !== 408 && err.status !== 429;
+                    if (item.retryCount >= 5 || isClientBusinessError) {
+                        item.status = 'failed';
+                        console.error(`[SyncEngine] 项目 ${item.id} 无法自动同步，已标记为失败:`, item.lastError);
+                    }
+
+                    if (FootprintDB.updateOutbox) {
+                        await FootprintDB.updateOutbox(item);
+                    }
+
+                    // 如果遇到认证失效或网络再次中断，暂停本次同步流程
+                    if (isAuthError || err.isNetworkError || (typeof navigator !== 'undefined' && !navigator.onLine)) {
+                        break;
+                    }
                 }
             }
-        }
 
-        isSyncing = false;
-        const remaining = await FootprintDB.getOutboxCount();
-        console.log(`[SyncEngine] 同步批次结束: 成功 ${successCount} 项，剩余 ${remaining} 项`);
-        return { syncedCount: successCount, remaining };
+            const remaining = await FootprintDB.getOutboxCount();
+            console.log(`[SyncEngine] 同步批次结束: 成功 ${successCount} 项，剩余 ${remaining} 项`);
+            return { syncedCount: successCount, remaining };
+        } finally {
+            isSyncing = false;
+        }
     }
 
     return {
