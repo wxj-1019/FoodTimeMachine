@@ -3,6 +3,7 @@
 后端API服务（精简入口，路由已拆分为蓝图）
 """
 
+import io
 import os
 
 # 在所有依赖环境变量的子模块加载前加载 .env
@@ -12,7 +13,7 @@ try:
 except ImportError:
     pass
 
-from flask import Flask, request, jsonify, send_from_directory, g
+from flask import Flask, request, jsonify, send_file, send_from_directory, g
 from flask_cors import CORS
 from flask_limiter import Limiter
 from flask_limiter.util import get_remote_address
@@ -146,6 +147,23 @@ def create_app():
                 return jsonify({'error': '无权访问该媒体资源', 'code': 403}), 403
 
         import backend.helpers as helpers
+        variant = request.args.get('variant')
+        if variant not in (None, 'full', 'thumb'):
+            return jsonify({'error': '无效的图片变体'}), 400
+        if variant == 'thumb':
+            try:
+                thumbnail = helpers.get_or_create_thumbnail(filename)
+            except (OSError, ValueError):
+                return jsonify({'error': '无法生成图片缩略图'}), 422
+            if not thumbnail:
+                return jsonify({'error': '图片不存在'}), 404
+            try:
+                # 小体积派生图先读入内存，避免 Windows 上旧响应占句柄而阻塞原子刷新。
+                with open(thumbnail, 'rb') as cached:
+                    thumbnail_data = cached.read()
+            except OSError:
+                return jsonify({'error': '图片不存在'}), 404
+            return send_file(io.BytesIO(thumbnail_data), mimetype='image/webp')
         return send_from_directory(helpers.UPLOAD_FOLDER, filename)
 
     return app

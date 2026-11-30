@@ -3,11 +3,12 @@
 生成公开只读链接：好友无需注册即可浏览筛选后的足迹（可选密码保护），
 图片经后端代理流式输出，避免向 URL 泄露任何用户凭据。
 """
+import io
 import os
 import secrets
 from datetime import datetime, timedelta
 
-from flask import Blueprint, request, jsonify, send_from_directory, g
+from flask import Blueprint, request, jsonify, send_file, send_from_directory, g
 
 from backend import helpers
 from backend.auth import login_required, hash_password, check_password, sign_share_media, verify_share_media
@@ -178,13 +179,30 @@ def share_media(token, filename):
         if not verify_share_media(token, request.args.get('mt', '')):
             return jsonify({'error': '分享媒体令牌无效或已过期'}), 401
 
-    # 安全校验：文件名必须被该分享（过滤后）的记录引用，防越权遍历
+    # 安全校验：存储层按分享范围直接判断成员关系，无需重建整个分享相册。
+    requested_filename = filename
     filename = os.path.basename(filename)
-    referenced = set()
-    for r in _filtered_records(link):
-        for url in (r.get('images') or []):
-            referenced.add(os.path.basename(str(url).split('?')[0]))
-    if filename not in referenced:
+    mode_filter = link.get('mode_filter') or 'all'
+    if not store.share_contains_media(
+            link['owner_id'], filename,
+            mode=None if mode_filter == 'all' else mode_filter,
+            high_score_only=bool(link.get('high_score_only'))):
         return jsonify({'error': '未找到该分享图片'}), 404
 
+    variant = request.args.get('variant')
+    if variant not in (None, 'full', 'thumb'):
+        return jsonify({'error': '无效的图片变体'}), 400
+    if variant == 'thumb':
+        try:
+            thumbnail = helpers.get_or_create_thumbnail(requested_filename)
+        except (OSError, ValueError):
+            return jsonify({'error': '无法生成图片缩略图'}), 422
+        if not thumbnail:
+            return jsonify({'error': '未找到该分享图片'}), 404
+        try:
+            with open(thumbnail, 'rb') as cached:
+                thumbnail_data = cached.read()
+        except OSError:
+            return jsonify({'error': '未找到该分享图片'}), 404
+        return send_file(io.BytesIO(thumbnail_data), mimetype='image/webp')
     return send_from_directory(helpers.UPLOAD_FOLDER, filename)

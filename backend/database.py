@@ -7,6 +7,7 @@
 import os
 import json
 import threading
+import time
 import uuid
 from contextlib import contextmanager
 from datetime import datetime
@@ -35,10 +36,102 @@ DB_CONFIG = {
 
 
 # ========== 记录存储 ==========
+class RecordConflictError(Exception):
+    """批量写入中的记录冲突；携带与单条写入一致的冲突结果。"""
+
+    def __init__(self, record: Dict[str, Any]):
+        super().__init__('记录写入冲突')
+        self.record = record
+
+
+def _owner_conflict_result() -> Dict[str, Any]:
+    """A cross-owner ID conflict deliberately contains no stored record data."""
+    return {'_conflict': True, '_owner_conflict': True}
+
+
+def _already_exists_result(current: Dict[str, Any]) -> Dict[str, Any]:
+    return {
+        '_already_exists': True,
+        '_current_revision': current.get('revision') or 1,
+        '_current_record': current,
+    }
+
+
+def _revision_conflict_result(record: Dict[str, Any], current: Dict[str, Any]) -> Dict[str, Any]:
+    conflict = dict(record)
+    conflict.update({
+        '_conflict': True,
+        '_current_revision': current.get('revision') or 1,
+        '_current_record': current,
+    })
+    return conflict
+
+
+def _pagination_bounds(page, per_page) -> tuple:
+    try:
+        page = int(page)
+    except (TypeError, ValueError):
+        page = 1
+    try:
+        per_page = int(per_page)
+    except (TypeError, ValueError):
+        per_page = 20
+    return max(page, 1), max(1, min(per_page, 100))
+
+
+def _pagination_result(items: list, total: int, page: int, per_page: int) -> dict:
+    total_pages = (total + per_page - 1) // per_page if total > 0 else 1
+    return {
+        'items': items,
+        'pagination': {
+            'page': page,
+            'per_page': per_page,
+            'total': total,
+            'total_pages': total_pages,
+            'has_next': page < total_pages,
+            'has_prev': page > 1,
+        },
+    }
+
+
+def _escaped_like_pattern(keyword: str) -> str:
+    """Case-insensitive literal substring pattern; user wildcards stay literal."""
+    escaped = keyword.lower().replace('!', '!!').replace('%', '!%').replace('_', '!_')
+    return f'%{escaped}%'
+
+
+def _safe_share_filename(filename) -> Optional[str]:
+    if not isinstance(filename, str) or not filename:
+        return None
+    if filename != os.path.basename(filename) or filename in ('.', '..'):
+        return None
+    if '?' in filename or '#' in filename or '\x00' in filename:
+        return None
+    return filename
+
+
+def _image_matches_filename(image, filename: str) -> bool:
+    """Match a complete local image element, ignoring only a legacy query string."""
+    if not isinstance(image, str):
+        return False
+    return image.split('?', 1)[0] == f'/uploads/{filename}'
+
+
 class RecordStore:
     """记录存储接口，供 Flask API 使用。"""
 
     def list(self, mode: str = None, owner_id: str = None) -> List[Dict[str, Any]]:
+        raise NotImplementedError
+
+    def list_paginated(self, owner_id: str, mode: str = None, keyword: str = None,
+                       year: int = None, page: int = 1, per_page: int = 20) -> dict:
+        raise NotImplementedError
+
+    def count_records(self, owner_id: str) -> int:
+        raise NotImplementedError
+
+    def share_contains_media(self, owner_id: str, filename: str, mode: str = None,
+                             high_score_only: bool = False) -> bool:
         raise NotImplementedError
 
     def get(self, record_id: str, owner_id: str = None) -> Optional[Dict[str, Any]]:
@@ -51,6 +144,10 @@ class RecordStore:
         raise NotImplementedError
 
     def delete(self, record_id: str, owner_id: str = None) -> Optional[Dict[str, Any]]:
+        raise NotImplementedError
+
+    def replace_records(self, records: List[Dict[str, Any]], owner_id: str = None) -> tuple:
+        """原子替换一个属主的记录，返回（保存后的记录，被删除的旧记录）。"""
         raise NotImplementedError
 
     # ---- Expenses ----
@@ -168,6 +265,10 @@ def _atomic_json_write(filepath: str, data: Any):
                 pass
 
 
+_JSON_FILE_LOCKS = {}
+_JSON_FILE_LOCKS_GUARD = threading.Lock()
+
+
 class JsonRecordStore(RecordStore):
     """向后兼容的 JSON 文件存储。"""
 
@@ -178,6 +279,42 @@ class JsonRecordStore(RecordStore):
         self.users_file = os.path.join(base_dir, 'users.json')
         self.expenses_file = os.path.join(base_dir, 'expenses.json')
         self.features_file = os.path.join(base_dir, 'features.json')
+        self.record_lock_file = f'{metadata_file}.lock'
+        lock_key = os.path.normcase(os.path.abspath(self.record_lock_file))
+        with _JSON_FILE_LOCKS_GUARD:
+            self._record_thread_lock = _JSON_FILE_LOCKS.setdefault(lock_key, threading.RLock())
+
+    @contextmanager
+    def _record_write_lock(self):
+        """Serialize JSON read/modify/write sequences across threads and processes."""
+        with self._record_thread_lock:
+            with open(self.record_lock_file, 'a+b') as lock_file:
+                lock_file.seek(0, os.SEEK_END)
+                if lock_file.tell() == 0:
+                    lock_file.write(b'\0')
+                    lock_file.flush()
+                lock_file.seek(0)
+                if os.name == 'nt':
+                    import msvcrt
+                    while True:
+                        try:
+                            msvcrt.locking(lock_file.fileno(), msvcrt.LK_NBLCK, 1)
+                            break
+                        except OSError:
+                            time.sleep(0.05)
+                else:
+                    import fcntl
+                    fcntl.flock(lock_file.fileno(), fcntl.LOCK_EX)
+                try:
+                    yield
+                finally:
+                    lock_file.seek(0)
+                    if os.name == 'nt':
+                        import msvcrt
+                        msvcrt.locking(lock_file.fileno(), msvcrt.LK_UNLCK, 1)
+                    else:
+                        import fcntl
+                        fcntl.flock(lock_file.fileno(), fcntl.LOCK_UN)
 
     def _load(self) -> List[Dict[str, Any]]:
         if os.path.exists(self.metadata_file):
@@ -214,6 +351,53 @@ class JsonRecordStore(RecordStore):
             records = [r for r in records if r.get('mode') == mode]
         return records
 
+    def list_paginated(self, owner_id: str, mode: str = None, keyword: str = None,
+                       year: int = None, page: int = 1, per_page: int = 20) -> dict:
+        page, per_page = _pagination_bounds(page, per_page)
+        owner = owner_id or ''
+        records = [r for r in self._load() if (r.get('owner_id') or '') == owner]
+        if mode:
+            records = [r for r in records if r.get('mode') == mode]
+        if keyword:
+            needle = keyword.lower()
+            records = [
+                r for r in records
+                if needle in ''.join(str(r.get(field) or '') for field in (
+                    'title', 'description', 'location',
+                )).lower()
+            ]
+        if year:
+            records = [r for r in records if str(r.get('date') or '').startswith(str(year))]
+
+        # Python 的稳定排序从最后的排序键开始执行，空值始终排在非空值之后。
+        records.sort(key=lambda r: str(r.get('id') or ''), reverse=True)
+        records.sort(key=lambda r: (
+            (r.get('createdAt') if r.get('createdAt') is not None else r.get('created_at')) is not None,
+            str(r.get('createdAt') if r.get('createdAt') is not None else r.get('created_at') or ''),
+        ), reverse=True)
+        records.sort(key=lambda r: (r.get('date') is not None, str(r.get('date') or '')), reverse=True)
+
+        total = len(records)
+        start = (page - 1) * per_page
+        return _pagination_result(records[start:start + per_page], total, page, per_page)
+
+    def count_records(self, owner_id: str) -> int:
+        owner = owner_id or ''
+        return sum(1 for r in self._load() if (r.get('owner_id') or '') == owner)
+
+    def share_contains_media(self, owner_id: str, filename: str, mode: str = None,
+                             high_score_only: bool = False) -> bool:
+        filename = _safe_share_filename(filename)
+        if not owner_id or not filename:
+            return False
+        records = self.list(mode=None if mode == 'all' else mode, owner_id=owner_id)
+        for record in records:
+            if high_score_only and (record.get('rating') or 0) < 4:
+                continue
+            if any(_image_matches_filename(image, filename) for image in (record.get('images') or [])):
+                return True
+        return False
+
     def get(self, record_id: str, owner_id: str = None) -> Optional[Dict[str, Any]]:
         records = self._load()
         if owner_id:
@@ -221,45 +405,112 @@ class JsonRecordStore(RecordStore):
         return next((r for r in records if r.get('id') == record_id), None)
 
     def create(self, record: Dict[str, Any], owner_id: str = None) -> Dict[str, Any]:
-        record = dict(record)
-        if owner_id:
-            record['owner_id'] = owner_id
-        record['revision'] = record.get('revision') or 1
-        records = self._load()
-        records.insert(0, record)
-        self._save(records)
-        return record
+        with self._record_write_lock():
+            records = self._load()
+            owner = owner_id or record.get('owner_id') or ''
+            existing = next((item for item in records if item.get('id') == record.get('id')), None)
+            if existing is not None:
+                if (existing.get('owner_id') or '') != owner:
+                    return _owner_conflict_result()
+                return _already_exists_result(existing)
+
+            created = dict(record)
+            if owner_id:
+                created['owner_id'] = owner_id
+            created['revision'] = 1
+            records.insert(0, created)
+            self._save(records)
+            return created
 
     def update(self, record_id: str, record: Dict[str, Any], owner_id: str = None) -> Optional[Dict[str, Any]]:
-        records = self._load()
-        for i, existing in enumerate(records):
-            if existing.get('id') == record_id and (not owner_id or existing.get('owner_id') == owner_id):
-                current_rev = existing.get('revision', 1)
-                expected_rev = record.get('revision')
-                if expected_rev is not None and expected_rev < current_rev:
-                    conflict_rec = dict(record)
-                    conflict_rec['_conflict'] = True
-                    conflict_rec['_current_revision'] = current_rev
-                    return conflict_rec
-                record = dict(record)
-                if owner_id:
-                    record['owner_id'] = owner_id
-                record['revision'] = current_rev + 1
-                records[i] = record
-                self._save(records)
-                return record
-        return None
+        with self._record_write_lock():
+            records = self._load()
+            for i, existing in enumerate(records):
+                if existing.get('id') == record_id and (not owner_id or existing.get('owner_id') == owner_id):
+                    current_rev = existing.get('revision') or 1
+                    expected_rev = record.get('revision')
+                    if expected_rev is not None and (
+                        type(expected_rev) is not int or expected_rev != current_rev
+                    ):
+                        return _revision_conflict_result(record, existing)
+                    updated = dict(record)
+                    updated['id'] = record_id
+                    if owner_id:
+                        updated['owner_id'] = owner_id
+                    updated['revision'] = current_rev + 1
+                    records[i] = updated
+                    self._save(records)
+                    return updated
+            return None
 
     def delete(self, record_id: str, owner_id: str = None) -> Optional[Dict[str, Any]]:
-        records = self._load()
-        record = next(
-            (r for r in records if r.get('id') == record_id and (not owner_id or r.get('owner_id') == owner_id)),
-            None
-        )
-        if not record:
-            return None
-        self._save([r for r in records if r.get('id') != record_id])
-        return record
+        with self._record_write_lock():
+            records = self._load()
+            record = next(
+                (r for r in records if r.get('id') == record_id and (not owner_id or r.get('owner_id') == owner_id)),
+                None
+            )
+            if not record:
+                return None
+            self._save([r for r in records if r.get('id') != record_id])
+            return record
+
+    def replace_records(self, records: List[Dict[str, Any]], owner_id: str = None) -> tuple:
+        """一次计算差异并保存，其他属主的记录原样保留。"""
+        with self._record_write_lock():
+            return self._replace_records(records, owner_id)
+
+    def _replace_records(self, records: List[Dict[str, Any]], owner_id: str = None) -> tuple:
+        owner = owner_id or ''
+        existing_records = self._load()
+        incoming_ids = {record.get('id') for record in records}
+        removed = [
+            record for record in existing_records
+            if (record.get('owner_id') or '') == owner and record.get('id') not in incoming_ids
+        ]
+        replaced = [
+            record for record in existing_records
+            if (record.get('owner_id') or '') != owner or record.get('id') in incoming_ids
+        ]
+        saved = []
+
+        for incoming in records:
+            record = dict(incoming)
+            if owner_id:
+                record['owner_id'] = owner_id
+            existing_index = next(
+                (i for i, item in enumerate(replaced) if item.get('id') == record.get('id')),
+                None,
+            )
+            if existing_index is None:
+                record['revision'] = record.get('revision') or 1
+                replaced.insert(0, record)
+                saved.append(record)
+                continue
+
+            existing = replaced[existing_index]
+            stored_owner = existing.get('owner_id') or ''
+            current_rev = existing.get('revision', 1)
+            if stored_owner and stored_owner != owner:
+                conflict = dict(record)
+                conflict['_conflict'] = True
+                conflict['_current_revision'] = current_rev
+                conflict['_owner_conflict'] = True
+                raise RecordConflictError(conflict)
+
+            expected_rev = record.get('revision')
+            if expected_rev is not None and expected_rev < current_rev:
+                conflict = dict(record)
+                conflict['_conflict'] = True
+                conflict['_current_revision'] = current_rev
+                raise RecordConflictError(conflict)
+
+            record['revision'] = current_rev + 1
+            replaced[existing_index] = record
+            saved.append(record)
+
+        self._save(replaced)
+        return saved, removed
 
     # ---- Expenses ----
     def list_expenses(self, record_id: str = None, owner_id: str = None) -> list:
@@ -831,7 +1082,11 @@ class SQLiteRecordStore(RecordStore):
             'updatedAt': row['updated_at'],
         }
 
-    def _upsert(self, record: Dict[str, Any], owner_id: str = None) -> Dict[str, Any]:
+    def _upsert(self, record: Dict[str, Any], owner_id: str = None, conn=None) -> Dict[str, Any]:
+        if conn is None:
+            with self._connect() as owned_conn:
+                return self._upsert(record, owner_id, owned_conn)
+
         tags = record.get('tags', [])
         metadata = record.get('metadata', {})
         images = record.get('images', [])
@@ -842,17 +1097,16 @@ class SQLiteRecordStore(RecordStore):
         # 乐观锁版本检查
         existing = None
         if record.get('id'):
-            with self._connect() as conn:
-                existing_row = conn.execute("SELECT * FROM records WHERE id = ?", (record['id'],)).fetchone()
-                if existing_row:
-                    stored_owner = existing_row['owner_id'] or ''
-                    if stored_owner and stored_owner != owner:
-                        # 跨用户 ID 冲突：与 PostgreSQL 行为对齐，返回冲突而不是覆盖他人记录
-                        conflict_rec = dict(record)
-                        conflict_rec['_conflict'] = True
-                        conflict_rec['_current_revision'] = existing_row['revision'] or 1
-                        return conflict_rec
-                    existing = self._row_to_record(existing_row)
+            existing_row = conn.execute("SELECT * FROM records WHERE id = ?", (record['id'],)).fetchone()
+            if existing_row:
+                stored_owner = existing_row['owner_id'] or ''
+                if stored_owner and stored_owner != owner:
+                    # 跨用户 ID 冲突：与 PostgreSQL 行为对齐，返回冲突而不是覆盖他人记录
+                    conflict_rec = dict(record)
+                    conflict_rec['_conflict'] = True
+                    conflict_rec['_current_revision'] = existing_row['revision'] or 1
+                    return conflict_rec
+                existing = self._row_to_record(existing_row)
 
         expected_rev = record.get('revision')
         current_rev = existing.get('revision', 1) if existing else 1
@@ -865,44 +1119,43 @@ class SQLiteRecordStore(RecordStore):
         new_rev = (current_rev + 1) if existing else 1
         record['revision'] = new_rev
 
-        with self._connect() as conn:
-            conn.execute("""
-                INSERT INTO records (id, mode, title, description, location, latitude, longitude, date, rating, price, tags, metadata, images, owner_id, revision, created_at, updated_at)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                ON CONFLICT(id) DO UPDATE SET
-                    mode=excluded.mode,
-                    title=excluded.title,
-                    description=excluded.description,
-                    location=excluded.location,
-                    latitude=excluded.latitude,
-                    longitude=excluded.longitude,
-                    date=excluded.date,
-                    rating=excluded.rating,
-                    price=excluded.price,
-                    tags=excluded.tags,
-                    metadata=excluded.metadata,
-                    images=excluded.images,
-                    revision=excluded.revision,
-                    updated_at=excluded.updated_at
-            """, (
-                record['id'],
-                record.get('mode', 'travel'),
-                record.get('title', ''),
-                record.get('description', ''),
-                record.get('location'),
-                record.get('latitude'),
-                record.get('longitude'),
-                record.get('date'),
-                record.get('rating'),
-                record.get('price'),
-                json.dumps(tags, ensure_ascii=False),
-                json.dumps(metadata, ensure_ascii=False),
-                json.dumps(images, ensure_ascii=False),
-                owner,
-                new_rev,
-                created_at,
-                updated_at
-            ))
+        conn.execute("""
+            INSERT INTO records (id, mode, title, description, location, latitude, longitude, date, rating, price, tags, metadata, images, owner_id, revision, created_at, updated_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            ON CONFLICT(id) DO UPDATE SET
+                mode=excluded.mode,
+                title=excluded.title,
+                description=excluded.description,
+                location=excluded.location,
+                latitude=excluded.latitude,
+                longitude=excluded.longitude,
+                date=excluded.date,
+                rating=excluded.rating,
+                price=excluded.price,
+                tags=excluded.tags,
+                metadata=excluded.metadata,
+                images=excluded.images,
+                revision=excluded.revision,
+                updated_at=excluded.updated_at
+        """, (
+            record['id'],
+            record.get('mode', 'travel'),
+            record.get('title', ''),
+            record.get('description', ''),
+            record.get('location'),
+            record.get('latitude'),
+            record.get('longitude'),
+            record.get('date'),
+            record.get('rating'),
+            record.get('price'),
+            json.dumps(tags, ensure_ascii=False),
+            json.dumps(metadata, ensure_ascii=False),
+            json.dumps(images, ensure_ascii=False),
+            owner,
+            new_rev,
+            created_at,
+            updated_at
+        ))
         return record
 
     # ---- CRUD ----
@@ -914,18 +1167,223 @@ class SQLiteRecordStore(RecordStore):
                 rows = conn.execute("SELECT * FROM records WHERE owner_id = ? ORDER BY date DESC, created_at DESC", (owner_id or '',)).fetchall()
         return [self._row_to_record(row) for row in rows]
 
+    def list_paginated(self, owner_id: str, mode: str = None, keyword: str = None,
+                       year: int = None, page: int = 1, per_page: int = 20) -> dict:
+        page, per_page = _pagination_bounds(page, per_page)
+        where = ['owner_id = ?']
+        params = [owner_id or '']
+        if mode:
+            where.append('mode = ?')
+            params.append(mode)
+        if keyword:
+            where.append("""
+                LOWER(COALESCE(title, '') || COALESCE(description, '') || COALESCE(location, ''))
+                LIKE ? ESCAPE '!'
+            """)
+            params.append(_escaped_like_pattern(keyword))
+        if year:
+            where.append('date LIKE ?')
+            params.append(f'{year}%')
+        where_sql = ' AND '.join(where)
+
+        with self._connect() as conn:
+            total = conn.execute(
+                f'SELECT COUNT(*) FROM records WHERE {where_sql}', tuple(params),
+            ).fetchone()[0]
+            rows = conn.execute(f"""
+                SELECT * FROM records WHERE {where_sql}
+                ORDER BY date DESC NULLS LAST, created_at DESC NULLS LAST, id DESC
+                LIMIT ? OFFSET ?
+            """, tuple(params + [per_page, (page - 1) * per_page])).fetchall()
+        items = [self._row_to_record(row) for row in rows]
+        return _pagination_result(items, int(total), page, per_page)
+
+    def count_records(self, owner_id: str) -> int:
+        with self._connect() as conn:
+            row = conn.execute(
+                'SELECT COUNT(*) FROM records WHERE owner_id = ?', (owner_id or '',),
+            ).fetchone()
+        return int(row[0]) if row else 0
+
+    def share_contains_media(self, owner_id: str, filename: str, mode: str = None,
+                             high_score_only: bool = False) -> bool:
+        filename = _safe_share_filename(filename)
+        if not owner_id or not filename:
+            return False
+        where = ['owner_id = ?']
+        params = [owner_id]
+        if mode and mode != 'all':
+            where.append('mode = ?')
+            params.append(mode)
+        if high_score_only:
+            where.append('rating >= 4')
+        where_sql = ' AND '.join(where)
+        image_path = f'/uploads/{filename}'
+
+        with self._connect() as conn:
+            common = conn.execute(f"""
+                SELECT EXISTS (
+                    SELECT 1 FROM records WHERE {where_sql}
+                    AND EXISTS (
+                        SELECT 1 FROM json_each(records.images) AS image
+                        WHERE image.value = ?
+                    )
+                )
+            """, tuple(params + [image_path])).fetchone()
+            if common[0]:
+                return True
+
+            legacy = conn.execute(f"""
+                SELECT EXISTS (
+                    SELECT 1 FROM records WHERE {where_sql}
+                    AND EXISTS (
+                        SELECT 1 FROM json_each(records.images) AS image
+                        WHERE instr(image.value, '?') > 0
+                          AND substr(image.value, 1, instr(image.value, '?') - 1) = ?
+                    )
+                )
+            """, tuple(params + [image_path])).fetchone()
+            return bool(legacy[0])
+
     def get(self, record_id: str, owner_id: str = None) -> Optional[Dict[str, Any]]:
         with self._connect() as conn:
             row = conn.execute("SELECT * FROM records WHERE id = ? AND owner_id = ?", (record_id, owner_id or '')).fetchone()
         return self._row_to_record(row) if row else None
 
     def create(self, record: Dict[str, Any], owner_id: str = None) -> Dict[str, Any]:
-        return self._upsert(record, owner_id)
+        """Insert a new record; an existing ID is never updated by public create."""
+        conn = self._connect()
+        try:
+            conn.execute('BEGIN IMMEDIATE')
+            existing_row = conn.execute(
+                'SELECT * FROM records WHERE id = ?', (record['id'],),
+            ).fetchone()
+            owner = owner_id or record.get('owner_id') or ''
+            if existing_row is not None:
+                current = self._row_to_record(existing_row)
+                conn.rollback()
+                if (existing_row['owner_id'] or '') != owner:
+                    return _owner_conflict_result()
+                return _already_exists_result(current)
+
+            created = dict(record)
+            created['id'] = record['id']
+            created['revision'] = 1
+            created_at = created.get('createdAt') or created.get('created_at') or datetime.now().isoformat()
+            updated_at = created.get('updatedAt') or created.get('updated_at') or datetime.now().isoformat()
+            conn.execute("""
+                INSERT INTO records (
+                    id, mode, title, description, location, latitude, longitude,
+                    date, rating, price, tags, metadata, images, owner_id,
+                    revision, created_at, updated_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?)
+            """, (
+                created['id'], created.get('mode', 'travel'), created.get('title', ''),
+                created.get('description', ''), created.get('location'),
+                created.get('latitude'), created.get('longitude'), created.get('date'),
+                created.get('rating'), created.get('price'),
+                json.dumps(created.get('tags', []), ensure_ascii=False),
+                json.dumps(created.get('metadata', {}), ensure_ascii=False),
+                json.dumps(created.get('images', []), ensure_ascii=False),
+                owner, created_at, updated_at,
+            ))
+            row = conn.execute('SELECT * FROM records WHERE id = ?', (created['id'],)).fetchone()
+            result = self._row_to_record(row)
+            conn.commit()
+            return result
+        except Exception:
+            conn.rollback()
+            raise
 
     def update(self, record_id: str, record: Dict[str, Any], owner_id: str = None) -> Optional[Dict[str, Any]]:
-        if not self.get(record_id, owner_id):
-            return None
-        return self._upsert(record, owner_id)
+        """Atomically update only an existing owned row with exact-match OCC."""
+        conn = self._connect()
+        owner = owner_id or ''
+        try:
+            conn.execute('BEGIN IMMEDIATE')
+            existing_row = conn.execute(
+                'SELECT * FROM records WHERE id = ? AND owner_id = ?', (record_id, owner),
+            ).fetchone()
+            if existing_row is None:
+                conn.rollback()
+                return None
+            current = self._row_to_record(existing_row)
+            current_rev = current.get('revision') or 1
+            expected_rev = record.get('revision')
+            if expected_rev is not None and (
+                type(expected_rev) is not int or expected_rev != current_rev
+            ):
+                conn.rollback()
+                return _revision_conflict_result(record, current)
+
+            updated = dict(record)
+            updated['id'] = record_id
+            new_rev = current_rev + 1
+            updated['revision'] = new_rev
+            updated_at = updated.get('updatedAt') or updated.get('updated_at') or datetime.now().isoformat()
+            cursor = conn.execute("""
+                UPDATE records SET
+                    mode = ?, title = ?, description = ?, location = ?,
+                    latitude = ?, longitude = ?, date = ?, rating = ?, price = ?,
+                    tags = ?, metadata = ?, images = ?, revision = ?, updated_at = ?
+                WHERE id = ? AND owner_id = ? AND revision = ?
+            """, (
+                updated.get('mode', 'travel'), updated.get('title', ''),
+                updated.get('description', ''), updated.get('location'),
+                updated.get('latitude'), updated.get('longitude'), updated.get('date'),
+                updated.get('rating'), updated.get('price'),
+                json.dumps(updated.get('tags', []), ensure_ascii=False),
+                json.dumps(updated.get('metadata', {}), ensure_ascii=False),
+                json.dumps(updated.get('images', []), ensure_ascii=False),
+                new_rev, updated_at, record_id, owner, current_rev,
+            ))
+            if cursor.rowcount != 1:
+                conn.rollback()
+                return None
+            row = conn.execute(
+                'SELECT * FROM records WHERE id = ? AND owner_id = ?', (record_id, owner),
+            ).fetchone()
+            result = self._row_to_record(row)
+            conn.commit()
+            record['revision'] = new_rev
+            return result
+        except Exception:
+            conn.rollback()
+            raise
+
+    def replace_records(self, records: List[Dict[str, Any]], owner_id: str = None) -> tuple:
+        """在一个 IMMEDIATE 事务内更新、插入并删除当前属主的差异记录。"""
+        owner = owner_id or ''
+        conn = self._connect()
+        try:
+            conn.execute('BEGIN IMMEDIATE')
+            rows = conn.execute(
+                'SELECT * FROM records WHERE owner_id = ?', (owner,),
+            ).fetchall()
+            existing = {row['id']: self._row_to_record(row) for row in rows}
+            incoming_ids = {record['id'] for record in records}
+            removed = [
+                record for record_id, record in existing.items()
+                if record_id not in incoming_ids
+            ]
+
+            saved = []
+            for record in records:
+                result = self._upsert(record, owner, conn=conn)
+                if result.get('_conflict'):
+                    raise RecordConflictError(result)
+                saved.append(result)
+
+            for record in removed:
+                conn.execute(
+                    'DELETE FROM records WHERE id = ? AND owner_id = ?',
+                    (record['id'], owner),
+                )
+            conn.commit()
+            return saved, removed
+        except Exception:
+            conn.rollback()
+            raise
 
     def delete(self, record_id: str, owner_id: str = None) -> Optional[Dict[str, Any]]:
         record = self.get(record_id, owner_id)
@@ -1272,19 +1730,20 @@ class PostgresRecordStore(RecordStore):
 
     @contextmanager
     def _connection(self):
-        """从连接池借出连接：事务提交/回滚后归还；连接级错误则丢弃重建。"""
+        """从连接池借出连接：事务提交/回滚后在 finally 归还，仅丢弃断开的连接。"""
         import psycopg2
         pool = self._get_pool()
         conn = pool.getconn()
+        broken = False
         try:
             with conn:
                 with conn.cursor() as cursor:
                     yield cursor
         except (psycopg2.OperationalError, psycopg2.InterfaceError):
-            pool.putconn(conn, close=True)
+            broken = True
             raise
-        else:
-            pool.putconn(conn)
+        finally:
+            pool.putconn(conn, close=broken or conn.closed != 0)
 
     @staticmethod
     def _iso(value):
@@ -1507,6 +1966,10 @@ class PostgresRecordStore(RecordStore):
                 'CREATE INDEX IF NOT EXISTS idx_records_date ON records(date)',
                 'CREATE INDEX IF NOT EXISTS idx_records_location ON records(latitude, longitude)',
                 'CREATE INDEX IF NOT EXISTS idx_records_owner_date ON records(owner_id, date DESC, created_at DESC)',
+                '''CREATE INDEX IF NOT EXISTS idx_records_owner_pagination ON records(
+                    owner_id, date DESC NULLS LAST, created_at DESC NULLS LAST, id DESC
+                )''',
+                'CREATE INDEX IF NOT EXISTS idx_records_images_gin ON records USING GIN(images)',
                 'CREATE INDEX IF NOT EXISTS idx_expenses_owner_date ON expenses(owner_id, date DESC, created_at DESC)',
                 'CREATE INDEX IF NOT EXISTS idx_features_owner ON user_features(owner_id)',
                 'CREATE INDEX IF NOT EXISTS idx_media_assets_owner ON media_assets(owner_id)',
@@ -1550,7 +2013,11 @@ class PostgresRecordStore(RecordStore):
             conflict['_owner_conflict'] = True
         return conflict
 
-    def _upsert(self, record: Dict[str, Any], owner_id: str = None) -> Dict[str, Any]:
+    def _upsert(self, record: Dict[str, Any], owner_id: str = None, cursor=None) -> Dict[str, Any]:
+        if cursor is None:
+            with self._connection() as owned_cursor:
+                return self._upsert(record, owner_id, owned_cursor)
+
         from psycopg2.extras import Json
 
         tags = record.get('tags', [])
@@ -1575,57 +2042,56 @@ class PostgresRecordStore(RecordStore):
             Json(images),
         )
 
-        with self._connection() as cursor:
+        cursor.execute(
+            'SELECT owner_id, revision FROM records WHERE id = %s FOR UPDATE',
+            (record['id'],),
+        )
+        existing = cursor.fetchone()
+
+        if existing is None:
+            record['revision'] = 1
+            cursor.execute("""
+                INSERT INTO records (
+                    id, mode, title, description, location, latitude, longitude,
+                    date, rating, price, tags, metadata, images, owner_id,
+                    revision, created_at, updated_at
+                ) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, 1, %s, %s)
+                ON CONFLICT(id) DO NOTHING
+                RETURNING id
+            """, (record['id'],) + values + (owner, created_at, updated_at))
+            if cursor.fetchone():
+                return record
+
+            # 并发的同 ID INSERT 已提交：锁定后按既有记录重新校验 owner/revision。
             cursor.execute(
                 'SELECT owner_id, revision FROM records WHERE id = %s FOR UPDATE',
                 (record['id'],),
             )
             existing = cursor.fetchone()
 
-            if existing is None:
-                record['revision'] = 1
-                cursor.execute("""
-                    INSERT INTO records (
-                        id, mode, title, description, location, latitude, longitude,
-                        date, rating, price, tags, metadata, images, owner_id,
-                        revision, created_at, updated_at
-                    ) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, 1, %s, %s)
-                    ON CONFLICT(id) DO NOTHING
-                    RETURNING id
-                """, (record['id'],) + values + (owner, created_at, updated_at))
-                if cursor.fetchone():
-                    return record
+        stored_owner = existing.get('owner_id') or ''
+        current_rev = existing.get('revision') or 1
+        if stored_owner not in ('', owner):
+            return self._record_conflict(record, current_rev, owner_conflict=True)
 
-                # 并发的同 ID INSERT 已提交：锁定后按既有记录重新校验 owner/revision。
-                cursor.execute(
-                    'SELECT owner_id, revision FROM records WHERE id = %s FOR UPDATE',
-                    (record['id'],),
-                )
-                existing = cursor.fetchone()
+        if expected_rev is not None:
+            try:
+                expected_rev = int(expected_rev)
+            except (TypeError, ValueError):
+                return self._record_conflict(record, current_rev)
+            if expected_rev < current_rev:
+                return self._record_conflict(record, current_rev)
 
-            stored_owner = existing.get('owner_id') or ''
-            current_rev = existing.get('revision') or 1
-            if stored_owner not in ('', owner):
-                return self._record_conflict(record, current_rev, owner_conflict=True)
-
-            if expected_rev is not None:
-                try:
-                    expected_rev = int(expected_rev)
-                except (TypeError, ValueError):
-                    return self._record_conflict(record, current_rev)
-                if expected_rev < current_rev:
-                    return self._record_conflict(record, current_rev)
-
-            new_rev = current_rev + 1
-            record['revision'] = new_rev
-            cursor.execute("""
-                UPDATE records SET
-                    mode = %s, title = %s, description = %s, location = %s,
-                    latitude = %s, longitude = %s, date = %s, rating = %s,
-                    price = %s, tags = %s, metadata = %s, images = %s,
-                    owner_id = %s, revision = %s, updated_at = %s
-                WHERE id = %s
-            """, values + (stored_owner or owner, new_rev, updated_at, record['id']))
+        new_rev = current_rev + 1
+        record['revision'] = new_rev
+        cursor.execute("""
+            UPDATE records SET
+                mode = %s, title = %s, description = %s, location = %s,
+                latitude = %s, longitude = %s, date = %s, rating = %s,
+                price = %s, tags = %s, metadata = %s, images = %s,
+                owner_id = %s, revision = %s, updated_at = %s
+            WHERE id = %s
+        """, values + (stored_owner or owner, new_rev, updated_at, record['id']))
         return record
 
     # ---- CRUD ----
@@ -1642,6 +2108,84 @@ class PostgresRecordStore(RecordStore):
             rows = cursor.fetchall()
         return [self._row_to_record(row) for row in rows]
 
+    def list_paginated(self, owner_id: str, mode: str = None, keyword: str = None,
+                       year: int = None, page: int = 1, per_page: int = 20) -> dict:
+        page, per_page = _pagination_bounds(page, per_page)
+        where = ['owner_id = %s']
+        params = [owner_id or '']
+        if mode:
+            where.append('mode = %s')
+            params.append(mode)
+        if keyword:
+            where.append("""
+                LOWER(COALESCE(title, '') || COALESCE(description, '') || COALESCE(location, ''))
+                LIKE %s ESCAPE '!'
+            """)
+            params.append(_escaped_like_pattern(keyword))
+        if year:
+            where.append('date::text LIKE %s')
+            params.append(f'{year}%')
+        where_sql = ' AND '.join(where)
+
+        with self._connection() as cursor:
+            cursor.execute(f'SELECT COUNT(*) AS count FROM records WHERE {where_sql}', tuple(params))
+            total = cursor.fetchone()['count']
+            cursor.execute(f"""
+                SELECT {self._RECORD_COLUMNS} FROM records WHERE {where_sql}
+                ORDER BY date DESC NULLS LAST, created_at DESC NULLS LAST, id DESC
+                LIMIT %s OFFSET %s
+            """, tuple(params + [per_page, (page - 1) * per_page]))
+            rows = cursor.fetchall()
+        items = [self._row_to_record(row) for row in rows]
+        return _pagination_result(items, int(total), page, per_page)
+
+    def count_records(self, owner_id: str) -> int:
+        with self._connection() as cursor:
+            cursor.execute(
+                'SELECT COUNT(*) AS count FROM records WHERE owner_id = %s', (owner_id or '',),
+            )
+            row = cursor.fetchone()
+        return int(row['count']) if row else 0
+
+    def share_contains_media(self, owner_id: str, filename: str, mode: str = None,
+                             high_score_only: bool = False) -> bool:
+        filename = _safe_share_filename(filename)
+        if not owner_id or not filename:
+            return False
+        where = ['owner_id = %s']
+        params = [owner_id]
+        if mode and mode != 'all':
+            where.append('mode = %s')
+            params.append(mode)
+        if high_score_only:
+            where.append('rating >= 4')
+        where_sql = ' AND '.join(where)
+        image_path = f'/uploads/{filename}'
+
+        with self._connection() as cursor:
+            # 常见的无查询串元素直接走 JSONB containment / GIN。
+            cursor.execute(f"""
+                SELECT EXISTS (
+                    SELECT 1 FROM records WHERE {where_sql}
+                    AND images @> %s::jsonb
+                ) AS found
+            """, tuple(params + [json.dumps([image_path], ensure_ascii=False)]))
+            if cursor.fetchone()['found']:
+                return True
+
+            # 旧数据可能保存 ?token=... 等后缀；仍按完整数组元素的路径部分匹配。
+            cursor.execute(f"""
+                SELECT EXISTS (
+                    SELECT 1 FROM records WHERE {where_sql}
+                    AND EXISTS (
+                        SELECT 1 FROM jsonb_array_elements_text(records.images) AS image(url)
+                        WHERE strpos(image.url, '?') > 0
+                          AND split_part(image.url, '?', 1) = %s
+                    )
+                ) AS found
+            """, tuple(params + [image_path]))
+            return bool(cursor.fetchone()['found'])
+
     def get(self, record_id: str, owner_id: str = None) -> Optional[Dict[str, Any]]:
         with self._connection() as cursor:
             cursor.execute(
@@ -1653,13 +2197,127 @@ class PostgresRecordStore(RecordStore):
         return self._row_to_record(row) if row else None
 
     def create(self, record: Dict[str, Any], owner_id: str = None) -> Dict[str, Any]:
-        return self._upsert(record, owner_id)
+        """Insert only; conflicting concurrent inserts are classified, never updated."""
+        from psycopg2.extras import Json
+
+        created = dict(record)
+        created['revision'] = 1
+        owner = owner_id or created.get('owner_id') or ''
+        created_at = created.get('createdAt') or created.get('created_at') or datetime.now().isoformat()
+        updated_at = created.get('updatedAt') or created.get('updated_at') or datetime.now().isoformat()
+        values = (
+            created.get('mode', 'travel'), created.get('title', ''),
+            created.get('description', ''), created.get('location'),
+            created.get('latitude'), created.get('longitude'), created.get('date') or None,
+            created.get('rating'), created.get('price'), Json(created.get('tags', [])),
+            Json(created.get('metadata', {})), Json(created.get('images', [])),
+        )
+        with self._connection() as cursor:
+            cursor.execute(f"""
+                INSERT INTO records (
+                    id, mode, title, description, location, latitude, longitude,
+                    date, rating, price, tags, metadata, images, owner_id,
+                    revision, created_at, updated_at
+                ) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, 1, %s, %s)
+                ON CONFLICT(id) DO NOTHING
+                RETURNING {self._RECORD_COLUMNS}
+            """, (created['id'],) + values + (owner, created_at, updated_at))
+            row = cursor.fetchone()
+            if row is not None:
+                record['revision'] = 1
+                return self._row_to_record(row)
+
+            cursor.execute(
+                f'SELECT {self._RECORD_COLUMNS} FROM records WHERE id = %s',
+                (created['id'],),
+            )
+            existing = cursor.fetchone()
+            if existing is None:
+                raise RuntimeError('record insert conflict could not be reloaded')
+            current = self._row_to_record(existing)
+            if (existing.get('owner_id') or '') != owner:
+                return _owner_conflict_result()
+            return _already_exists_result(current)
 
     def update(self, record_id: str, record: Dict[str, Any], owner_id: str = None) -> Optional[Dict[str, Any]]:
-        if not self.get(record_id, owner_id):
-            return None
-        record['id'] = record_id
-        return self._upsert(record, owner_id)
+        """Lock and update an existing row; missing or deleted rows are never inserted."""
+        from psycopg2.extras import Json
+
+        owner = owner_id or ''
+        with self._connection() as cursor:
+            cursor.execute(
+                f'SELECT {self._RECORD_COLUMNS} FROM records '
+                'WHERE id = %s AND owner_id = %s FOR UPDATE',
+                (record_id, owner),
+            )
+            existing = cursor.fetchone()
+            if existing is None:
+                return None
+            current = self._row_to_record(existing)
+            current_rev = current.get('revision') or 1
+            expected_rev = record.get('revision')
+            if expected_rev is not None and (
+                type(expected_rev) is not int or expected_rev != current_rev
+            ):
+                return _revision_conflict_result(record, current)
+
+            updated = dict(record)
+            updated['id'] = record_id
+            new_rev = current_rev + 1
+            updated_at = updated.get('updatedAt') or updated.get('updated_at') or datetime.now().isoformat()
+            values = (
+                updated.get('mode', 'travel'), updated.get('title', ''),
+                updated.get('description', ''), updated.get('location'),
+                updated.get('latitude'), updated.get('longitude'), updated.get('date') or None,
+                updated.get('rating'), updated.get('price'), Json(updated.get('tags', [])),
+                Json(updated.get('metadata', {})), Json(updated.get('images', [])),
+            )
+            cursor.execute(f"""
+                UPDATE records SET
+                    mode = %s, title = %s, description = %s, location = %s,
+                    latitude = %s, longitude = %s, date = %s, rating = %s, price = %s,
+                    tags = %s, metadata = %s, images = %s, revision = %s, updated_at = %s
+                WHERE id = %s AND owner_id = %s AND revision = %s
+                RETURNING {self._RECORD_COLUMNS}
+            """, values + (new_rev, updated_at, record_id, owner, current_rev))
+            row = cursor.fetchone()
+            if row is None:
+                return None
+            record['revision'] = new_rev
+            return self._row_to_record(row)
+
+    def replace_records(self, records: List[Dict[str, Any]], owner_id: str = None) -> tuple:
+        """在一个事务内完成差异写入；行锁保护保留记录与待删除记录。"""
+        owner = owner_id or ''
+        with self._connection() as cursor:
+            cursor.execute(
+                f'SELECT {self._RECORD_COLUMNS} FROM records '
+                'WHERE owner_id = %s FOR UPDATE',
+                (owner,),
+            )
+            existing = {
+                row['id']: self._row_to_record(row)
+                for row in cursor.fetchall()
+            }
+            incoming_ids = {record['id'] for record in records}
+            removed = [
+                record for record_id, record in existing.items()
+                if record_id not in incoming_ids
+            ]
+
+            saved = []
+            for record in records:
+                result = self._upsert(record, owner, cursor=cursor)
+                if result.get('_conflict'):
+                    raise RecordConflictError(result)
+                saved.append(result)
+
+            for record in removed:
+                cursor.execute(
+                    'DELETE FROM records WHERE id = %s AND owner_id = %s',
+                    (record['id'], owner),
+                )
+        return saved, removed
 
     def delete(self, record_id: str, owner_id: str = None) -> Optional[Dict[str, Any]]:
         with self._connection() as cursor:

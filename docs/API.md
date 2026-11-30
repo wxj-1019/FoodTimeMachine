@@ -52,6 +52,12 @@
   - `Authorization: Bearer <token>` 请求头（支持主凭证）；
   - `?token=<media_token>` 查询参数：**仅限使用受限短期的 media token**（通过 `GET /api/auth/media-token` 换取），主登录 JWT 禁止在 URL 中传递（直接拦截返回 `401 Unauthorized`），以防浏览器历史与服务端访问日志泄露主凭证。
 
+**本地缩略图变体:**
+
+- `GET /uploads/<filename>?variant=thumb&token=<media_token>` 返回最大边 640px 的 WebP 缩略图，首次请求生成并缓存，旧上传同样适用；无 variant 或 `variant=full` 返回原图，未知变体返回 `400`。
+- 分享图片使用同一参数：`GET /api/share/<token>/media/<filename>?variant=thumb&mt=<signed>`。`mt` 的签名内容与有效期不变，记录 JSON 和画廊仍使用原始 URL。
+- 认证与 owner/share 权限先于缩略图生成；云存储和外部图片不提供该变体。
+
 **数据隔离:**
 
 每个用户只能访问自己创建的记录、费用与配置；后端按用户 ID 过滤，无法跨用户读取或修改。
@@ -167,8 +173,30 @@
 | 参数 | 类型 | 必填 | 说明 |
 |------|------|------|------|
 | mode | string | 否 | 过滤模式: `travel`, `food`, `love` |
+| keyword | string | 否 | 标题、描述或地点的精确子串搜索 |
+| year | integer | 否 | 按记录日期的年份过滤 |
+| page | integer | 否 | 页码，从 1 开始；与 per_page 任一出现时启用分页 |
+| per_page | integer | 否 | 每页数量，范围 1–100，默认 20 |
 
-**响应示例:**
+未传分页参数时返回完整数组，保持旧客户端兼容。分页时返回：
+
+```json
+{
+    "items": [{"id": "abc123", "title": "北京旅行"}],
+    "pagination": {
+        "page": 1,
+        "per_page": 20,
+        "total": 101,
+        "total_pages": 6,
+        "has_next": true,
+        "has_prev": false
+    }
+}
+```
+
+结果按 `date DESC NULLS LAST, created_at DESC NULLS LAST, id DESC` 稳定排序。
+
+**未分页响应示例:**
 ```json
 [
     {
@@ -219,23 +247,31 @@
 - `mode`: 记录模式
 - `title`: 标题
 
-**响应:** 201 Created
+**响应:**
+- `201 Created`：新记录创建成功，初始 `revision=1`。
+- `200 OK`：同一用户的相同 ID、相同业务内容请求为重放，直接返回云端当前记录，不重复写入或递增版本。
+- `409 Conflict`：相同 ID 已存在但内容不同，或创建重试时记录已被更新。响应包含 `current_revision` 和同用户的 `current_record`；跨用户 ID 冲突不会返回记录内容。
 
 ### PUT /api/records/:id
 
-更新记录。支持多设备版本冲突检测 (Optimistic Concurrency Control)。
+更新记录。支持多设备版本冲突检测 (Optimistic Concurrency Control)。更新接口只修改仍存在的记录，并发删除后返回 `404`，不会重新创建。
 
 **请求体:** 同创建，所有字段可选。
-- `revision`: 可选（整数），客户端持有的当前记录版本号。若传入且小于服务器现有版本号，服务端将拦截覆盖并返回 `409 Conflict`。
+- `revision`: 可选的正整数，必须与服务器当前版本**精确相等**；过期或未来版本均返回 `409 Conflict`。旧客户端未提供时可继续更新，服务端仍会原子递增版本。
 
-**响应:** `200 OK`
+**响应:** `200 OK`，返回实际持久化的记录及新版本。
 
 **冲突响应 (409 Conflict):**
 ```json
 {
-    "error": "该记录已被其他设备修改，请刷新后重试",
+    "error": "记录版本冲突：该记录已被其他设备修改",
     "code": 409,
-    "current_revision": 3
+    "current_revision": 3,
+    "current_record": {
+        "id": "record-1",
+        "title": "云端版本",
+        "revision": 3
+    }
 }
 ```
 
@@ -252,7 +288,7 @@
 
 ### POST /api/records/import
 
-批量导入记录。设置页导入 JSON 时会调用该接口；`replace=true` 会先清空后端现有记录。
+批量导入记录。设置页导入 JSON 时会调用该接口；`replace=true` 在单个存储事务中按当前用户应用差异：保留 ID 的记录原地更新，新增 ID 插入，未包含在导入中的当前用户记录才删除。任一写入失败会回滚整批，保留 ID 的账单关联不会因导入被断开。
 
 **请求体:**
 ```json
@@ -645,36 +681,81 @@
 
 ### GET /api/admin/backup/full
 
-导出当前用户的全量灾备 ZIP 压缩包（包含足迹记录、扩展特性配置及所有本地上传的实体图片）。
+导出当前管理员的灾备 ZIP，包含记录、扩展特性、费用、有效分享链接，以及记录实际引用的本地上传文件。外部 URL 和标记为云存储的 metadata 不会作为本地文件打包。
 
-- **请求头**: `Authorization: Bearer <token>`
+- **请求头**: `Authorization: Bearer <管理员 token>`
 - **响应类型**: `application/zip`
 - **文件名**: `footprint_backup_YYYYMMDD_HHMMSS.zip`
 - **ZIP 结构**:
-  - `manifest.json`: 备份版本号、记录数、特性数与图片数元数据
+  - `manifest.json`: v1 兼容元数据；保留 `record_count`、`features_count`、`expense_count`、`share_link_count` 和 `media_count`
   - `records.json`: 当前用户全部足迹记录明细
   - `features.json`: 当前用户所有扩展特性与配置（愿望清单、纪念日等）
-  - `media/`: 本地图片实体文件，恢复时自动还原
+  - `expenses.json`: 费用明细，保留 `record_id` 关联
+  - `share_links.json`: 分享过滤条件及密码哈希（不包含明文密码）
+  - `media/`: 实际存在的本地图片实体文件
+
+`manifest.json` 另外包含：
+
+- `expected_media_count`: 记录引用的不同本地媒体总数，包括导出时已经缺失的文件。
+- `media_count`: 实际写入 ZIP 的媒体数。
+- `media`: 每个已收录文件的描述符数组；每项含 `name`、`archive`（固定为 `media/<name>`）、字节数 `size` 和小写 SHA-256 `sha256`。
+- `missing_media`: 导出时已不存在的本地文件名数组。此数组非空表示备份本身不完整，但其他已存在文件仍有校验信息。
+
+```json
+{
+    "version": "1.0",
+    "record_count": 42,
+    "features_count": 3,
+    "expense_count": 12,
+    "share_link_count": 2,
+    "media_count": 15,
+    "expected_media_count": 16,
+    "media": [
+        {
+            "name": "abc123.jpg",
+            "archive": "media/abc123.jpg",
+            "size": 102400,
+            "sha256": "<64 位 SHA-256>"
+        }
+    ],
+    "missing_media": ["already-missing.jpg"]
+}
+```
 
 ### POST /api/admin/restore/full
 
-从全量灾备 ZIP 压缩包一键还原数据与媒体实体文件。
+从灾备 ZIP 还原数据与本地媒体。任何文件或业务数据库写入前，接口会完成整个 ZIP 的 CRC 检查、JSON 类型与 manifest 数量检查，以及所有应收录媒体的存在性、大小和 SHA-256 检查。预检失败返回 `400`，目标记录与媒体不变。
 
-- **请求头**: `Authorization: Bearer <token>`
+没有 manifest 或没有逐文件校验字段的旧版归档仍可恢复，此时 `checksum_status` 为 `unavailable`。新归档的全部已收录媒体校验通过后为 `verified`。
+
+- **请求头**: `Authorization: Bearer <管理员 token>`
 - **Content-Type**: `multipart/form-data`
 - **表单字段**: `file` (上传 .zip 文件)
 - **响应**: `200 OK`
 ```json
 {
     "success": true,
-    "message": "全量数据与媒体文件还原成功",
-    "restored": {
-        "records": 42,
-        "features": 3,
-        "media_files": 15
-    }
+    "message": "全量数据与本地媒体恢复完成，媒体校验通过",
+    "partial": false,
+    "checksum_status": "verified",
+    "records_restored": 42,
+    "features_restored": 3,
+    "expenses_restored": 12,
+    "share_links_restored": 2,
+    "media_restored": 15,
+    "missing_media": [],
+    "skipped_records": [],
+    "skipped_features": [],
+    "skipped_expenses": [],
+    "skipped_share_links": []
 }
 ```
+
+- `*_restored` 只统计本次实际成功写入的项目；`features_restored` 是成功保存的特性键数量。
+- 记录已存在时使用更新路径；版本/属主冲突进入 `skipped_records`，不计为成功。已存在费用和分享令牌分别进入 `skipped_expenses`、`skipped_share_links`，不会被覆盖；已撤销分享不会因恢复而复活。
+- 有缺失媒体或任何跳过项时，`partial=true`，`message` 会明确要求核对结果，不再宣称全部完整恢复。缺失文件名同时列在 `missing_media`。
+- **写入过程仍非跨数据库与文件系统的原子事务**：预检通过后的磁盘错误、数据库错误、进程中断等可能留下部分结果，不会自动回滚。应结合跳过项、目标数据和独立数据库备份检查/重试。
+- 该 ZIP 只恢复本地媒体，不下载云存储对象，也不恢复用户账号或运行时密钥。部署恢复步骤见 `docs/DEPLOY-食光机.md`。
 
 ---
 

@@ -7,6 +7,7 @@ import base64
 import io
 import json
 import os
+import threading
 import uuid
 from datetime import datetime, timedelta
 
@@ -186,12 +187,109 @@ def test_fresh_schema_and_reinitialization(postgres_db):
             SELECT indexname FROM pg_indexes WHERE schemaname = current_schema()
         """)
         indexes = {row['indexname'] for row in cursor.fetchall()}
-        assert {'idx_records_owner_date', 'idx_expenses_owner_date', 'idx_share_links_owner'} <= indexes
+        assert {
+            'idx_records_owner_date', 'idx_records_owner_pagination',
+            'idx_records_images_gin', 'idx_expenses_owner_date', 'idx_share_links_owner',
+        } <= indexes
 
     # 第二次初始化不得改表、重复迁移或清空数据。
     store.create({'id': 'stable-record', 'title': '保留我', 'mode': 'food'}, 'owner-a')
     PostgresRecordStore(postgres_db)
     assert store.get('stable-record', 'owner-a')['title'] == '保留我'
+
+
+def test_record_query_indexes_and_explain_match_pagination_and_containment(store):
+    with store._connection() as cursor:
+        cursor.execute("""
+            SELECT indexname, indexdef FROM pg_indexes
+            WHERE schemaname = current_schema()
+              AND indexname IN ('idx_records_owner_pagination', 'idx_records_images_gin')
+        """)
+        definitions = {row['indexname']: ' '.join(row['indexdef'].lower().split())
+                       for row in cursor.fetchall()}
+        assert '(owner_id, date desc nulls last, created_at desc nulls last, id desc)' in (
+            definitions['idx_records_owner_pagination']
+        )
+        assert 'using gin (images)' in definitions['idx_records_images_gin']
+
+        # 禁掉顺序扫描后，实际分页排序应直接由复合索引提供；JSONB 包含可走 GIN。
+        cursor.execute('SET LOCAL enable_seqscan = off')
+        cursor.execute("""
+            EXPLAIN (COSTS OFF)
+            SELECT id FROM records WHERE owner_id = 'owner-a'
+            ORDER BY date DESC NULLS LAST, created_at DESC NULLS LAST, id DESC
+            LIMIT 20 OFFSET 0
+        """)
+        pagination_plan = '\n'.join(row['QUERY PLAN'] for row in cursor.fetchall())
+        assert 'idx_records_owner_pagination' in pagination_plan.lower()
+
+        cursor.execute("""
+            EXPLAIN (COSTS OFF)
+            SELECT id FROM records WHERE images @> '["/uploads/shared.png"]'::jsonb
+        """)
+        images_plan = '\n'.join(row['QUERY PLAN'] for row in cursor.fetchall())
+        assert 'idx_records_images_gin' in images_plan.lower()
+
+
+def _pg_record(store, record_id, owner_id='owner-a', **changes):
+    record = {
+        'id': record_id, 'mode': 'food', 'title': record_id,
+        'description': '', 'location': '', 'date': '2024-01-01',
+        'rating': 5, 'images': [], 'createdAt': '2024-01-01T00:00:00',
+    }
+    record.update(changes)
+    result = store.create(record, owner_id)
+    assert not result.get('_conflict'), result
+    return result
+
+
+def test_postgres_record_pagination_filters_sort_and_count(store):
+    _pg_record(store, 'date-new', date='2025-01-01', createdAt='2020-01-01T00:00:00')
+    _pg_record(store, 'tie-a', createdAt='2024-06-02T00:00:00')
+    _pg_record(store, 'tie-b', createdAt='2024-06-02T00:00:00')
+    _pg_record(store, 'created-new', createdAt='2024-06-03T00:00:00')
+    _pg_record(store, 'null-date', date=None, createdAt='2024-06-04T00:00:00')
+    _pg_record(store, 'other-owner', owner_id='owner-b', date='2030-01-01')
+
+    page = store.list_paginated('owner-a', page=1, per_page=3)
+    assert [item['id'] for item in page['items']] == ['date-new', 'created-new', 'tie-b']
+    assert page['pagination'] == {
+        'page': 1, 'per_page': 3, 'total': 5, 'total_pages': 2,
+        'has_next': True, 'has_prev': False,
+    }
+    last = store.list_paginated('owner-a', page=2, per_page=3)
+    assert [item['id'] for item in last['items']] == ['tie-a', 'null-date']
+    assert store.count_records('owner-a') == 5
+    assert store.count_records('owner-b') == 1
+
+    _pg_record(store, 'literal', title='Foo', description=r'100% _done', date='2024-05-01')
+    _pg_record(store, 'not-literal', title='Foo', description='100X adone', date='2024-05-02')
+    _pg_record(store, 'wrong-year', title='needle', date='2023-01-01')
+    _pg_record(store, 'wrong-mode', title='needle', mode='travel')
+    filtered = store.list_paginated('owner-a', mode='food', keyword='needle', year=2024)
+    assert filtered['items'] == []
+    literal = store.list_paginated('owner-a', keyword=r'100% _')
+    assert [item['id'] for item in literal['items']] == ['literal']
+
+
+def test_postgres_share_media_common_fallback_and_filters(store):
+    _pg_record(store, 'common', images=['/uploads/shared.png'])
+    _pg_record(store, 'legacy', images=['/uploads/legacy.png?token=abc&size=2'])
+    _pg_record(store, 'prefix-only', images=[
+        '/uploads/notexact.png?token=abc', '/uploads/exact.png.backup?token=abc',
+    ])
+    _pg_record(store, 'own-low', rating=2, images=['/uploads/collision.png'])
+    _pg_record(store, 'other-high', owner_id='owner-b', images=['/uploads/collision.png'])
+    _pg_record(store, 'travel', mode='travel', images=['/uploads/travel.png'])
+
+    assert store.share_contains_media('owner-a', 'shared.png') is True
+    assert store.share_contains_media('owner-a', 'legacy.png') is True
+    assert store.share_contains_media('owner-a', 'exact.png') is False
+    assert store.share_contains_media('owner-a', 'collision.png') is True
+    assert store.share_contains_media('owner-a', 'collision.png', high_score_only=True) is False
+    assert store.share_contains_media('owner-b', 'collision.png', high_score_only=True) is True
+    assert store.share_contains_media('owner-a', 'travel.png', mode='travel') is True
+    assert store.share_contains_media('owner-a', 'travel.png', mode='food') is False
 
 
 def test_legacy_normalized_schema_upgrade_and_admin_backfill(postgres_db):
@@ -353,6 +451,66 @@ def test_record_crud_owner_isolation_and_atomic_occ(store):
     assert store.delete(original['id'], 'owner-b') is None
     assert store.delete(original['id'], 'owner-a')['id'] == original['id']
     assert store.get(original['id'], 'owner-a') is None
+
+
+def test_replace_records_retains_expense_link_and_returns_diff(store):
+    store.create({'id': 'pg-retained-record', 'mode': 'travel', 'title': '旧标题'}, 'owner-a')
+    store.create({'id': 'pg-removed-record', 'mode': 'food', 'title': '将删除'}, 'owner-a')
+    store.create({'id': 'pg-other-record', 'mode': 'food', 'title': '他人记录'}, 'owner-b')
+    store.create_expense({
+        'id': 'pg-retained-expense', 'record_id': 'pg-retained-record',
+        'amount': 88.5, 'category': '餐饮',
+    }, 'owner-a')
+
+    saved, removed = store.replace_records([
+        {'id': 'pg-retained-record', 'mode': 'travel', 'title': '新标题', 'revision': 1},
+        {'id': 'pg-new-record', 'mode': 'food', 'title': '新记录'},
+    ], 'owner-a')
+
+    assert {record['id']: record['revision'] for record in saved} == {
+        'pg-retained-record': 2, 'pg-new-record': 1,
+    }
+    assert [record['id'] for record in removed] == ['pg-removed-record']
+    assert store.get('pg-retained-record', 'owner-a')['title'] == '新标题'
+    assert store.get('pg-removed-record', 'owner-a') is None
+    assert store.get('pg-other-record', 'owner-b')['title'] == '他人记录'
+    expenses = store.list_expenses(record_id='pg-retained-record', owner_id='owner-a')
+    assert len(expenses) == 1
+    assert expenses[0]['record_id'] == 'pg-retained-record'
+
+
+def test_replace_records_rolls_back_when_second_actual_write_fails(store):
+    psycopg2, _, _ = _import_psycopg2()
+    store.create({'id': 'pg-existing-record', 'mode': 'travel', 'title': '保持不变'}, 'owner-a')
+
+    with pytest.raises(psycopg2.DataError):
+        store.replace_records([
+            {'id': 'pg-first-new-record', 'mode': 'travel', 'title': '第一笔已写入', 'date': '2024-01-01'},
+            {'id': 'pg-second-new-record', 'mode': 'food', 'title': '第二笔写入失败', 'date': 'not-a-date'},
+        ], 'owner-a')
+
+    assert store.get('pg-existing-record', 'owner-a')['title'] == '保持不变'
+    assert store.get('pg-first-new-record', 'owner-a') is None
+    assert store.get('pg-second-new-record', 'owner-a') is None
+
+
+def test_replace_records_owner_conflict_rolls_back_earlier_writes(store):
+    from backend.database import RecordConflictError
+
+    store.create({'id': 'pg-shared-replace-id', 'mode': 'food', 'title': 'A 的记录'}, 'owner-a')
+    store.create({'id': 'pg-owner-b-old', 'mode': 'travel', 'title': 'B 的旧记录'}, 'owner-b')
+
+    with pytest.raises(RecordConflictError) as exc_info:
+        store.replace_records([
+            {'id': 'pg-written-before-conflict', 'mode': 'travel', 'title': '不应提交'},
+            {'id': 'pg-shared-replace-id', 'mode': 'food', 'title': '越权覆盖'},
+        ], 'owner-b')
+
+    assert exc_info.value.record['_conflict'] is True
+    assert exc_info.value.record['_owner_conflict'] is True
+    assert store.get('pg-owner-b-old', 'owner-b')['title'] == 'B 的旧记录'
+    assert store.get('pg-written-before-conflict', 'owner-b') is None
+    assert store.get('pg-shared-replace-id', 'owner-a')['title'] == 'A 的记录'
 
 
 def test_expenses_features_and_record_delete_fk(store):
@@ -694,3 +852,168 @@ def test_postgres_connection_is_reused_within_a_thread(store):
         cursor.execute('SELECT 1')
         cursor.fetchone()
         assert id(cursor.connection) != first
+
+
+def test_postgres_connection_returns_after_database_and_application_errors(store, monkeypatch):
+    psycopg2, _, _ = _import_psycopg2()
+    pool = store._get_pool()
+    returned = []
+    original_putconn = pool.putconn
+
+    def tracked_putconn(conn, close=False):
+        returned.append((conn, close))
+        return original_putconn(conn, close=close)
+
+    monkeypatch.setattr(pool, 'putconn', tracked_putconn)
+
+    with pytest.raises(psycopg2.Error):
+        with store._connection() as cursor:
+            failed_connection = cursor.connection
+            cursor.execute('SELECT 1 / 0')
+    assert returned[-1] == (failed_connection, False)
+    assert store.health() is True
+
+    with pytest.raises(RuntimeError, match='application failure'):
+        with store._connection() as cursor:
+            failed_connection = cursor.connection
+            cursor.execute('SELECT 1')
+            raise RuntimeError('application failure')
+    assert returned[-1] == (failed_connection, False)
+    assert store.health() is True
+
+
+def test_postgres_public_create_update_retry_contract(store):
+    original = {
+        'id': 'pg-retry-contract', 'mode': 'food', 'title': 'original',
+        'date': '2026-01-02', 'createdAt': '2026-01-02T03:04:05',
+    }
+    assert store.create(dict(original), 'owner-a')['revision'] == 1
+
+    retry = store.create(dict(original, title='must not overwrite', revision=99), 'owner-a')
+    assert retry['_already_exists'] is True
+    assert retry['_current_record']['title'] == 'original'
+    assert retry['_current_record']['revision'] == 1
+    assert store.get(original['id'], 'owner-a')['title'] == 'original'
+
+    legacy = store.update(original['id'], dict(original, title='legacy two'), 'owner-a')
+    assert legacy['revision'] == 2
+    for supplied_revision in (1, 3):
+        conflict = store.update(
+            original['id'],
+            dict(original, title=f'wrong {supplied_revision}', revision=supplied_revision),
+            'owner-a',
+        )
+        assert conflict['_conflict'] is True
+        assert conflict['_current_revision'] == 2
+        assert conflict['_current_record']['title'] == 'legacy two'
+        assert conflict['_current_record']['revision'] == 2
+
+    exact = store.update(
+        original['id'], dict(original, title='version three', revision=2), 'owner-a',
+    )
+    assert exact['id'] == original['id']
+    assert exact['revision'] == 3
+    assert exact['createdAt'].startswith('2026-01-02T03:04:05')
+    assert store.delete(original['id'], 'owner-a') is not None
+    assert store.update(original['id'], dict(original, title='resurrection'), 'owner-a') is None
+    assert store.get(original['id'], 'owner-a') is None
+
+
+def _run_concurrent_postgres_api_calls(client, calls):
+    barrier = threading.Barrier(len(calls))
+    results = [None] * len(calls)
+
+    def worker(index):
+        try:
+            with client.application.test_client() as thread_client:
+                barrier.wait(timeout=10)
+                response = calls[index](thread_client)
+                results[index] = (response.status_code, response.get_json())
+        except BaseException as exc:
+            results[index] = exc
+
+    threads = [threading.Thread(target=worker, args=(index,)) for index in range(len(calls))]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join(timeout=20)
+    assert all(not thread.is_alive() for thread in threads), 'PostgreSQL API race timed out'
+    assert not any(isinstance(result, BaseException) for result in results), results
+    return results
+
+
+def test_postgres_concurrent_identical_post_returns_200_and_201(postgres_client):
+    _, headers = _register(postgres_client, 'pg_concurrent_post')
+    payload = {
+        'id': 'pg-concurrent-post', 'mode': 'food', 'title': 'same payload',
+        'date': '2026-01-02', 'createdAt': '2026-01-02T03:04:05',
+    }
+
+    results = _run_concurrent_postgres_api_calls(postgres_client, [
+        lambda thread_client: thread_client.post('/api/records', json=payload, headers=headers),
+        lambda thread_client: thread_client.post('/api/records', json=payload, headers=headers),
+    ])
+
+    assert sorted(status for status, body in results) == [200, 201]
+    rows = postgres_client.get('/api/records', headers=headers).get_json()
+    assert len(rows) == 1
+    assert rows[0]['id'] == payload['id']
+    assert rows[0]['revision'] == 1
+
+
+def test_postgres_concurrent_revision_one_updates_return_200_and_409(postgres_client):
+    _, headers = _register(postgres_client, 'pg_concurrent_put')
+    created = postgres_client.post('/api/records', headers=headers, json={
+        'id': 'pg-concurrent-put', 'mode': 'travel', 'title': 'original',
+        'date': '2026-01-02',
+    })
+    assert created.status_code == 201
+
+    results = _run_concurrent_postgres_api_calls(postgres_client, [
+        lambda thread_client: thread_client.put(
+            '/api/records/pg-concurrent-put',
+            json={'title': 'writer A', 'revision': 1}, headers=headers,
+        ),
+        lambda thread_client: thread_client.put(
+            '/api/records/pg-concurrent-put',
+            json={'title': 'writer B', 'revision': 1}, headers=headers,
+        ),
+    ])
+
+    assert sorted(status for status, body in results) == [200, 409]
+    success = next(body for status, body in results if status == 200)
+    conflict = next(body for status, body in results if status == 409)
+    assert success['revision'] == 2
+    assert conflict['current_revision'] == 2
+    assert conflict['current_record']['title'] == success['title']
+    stored = postgres_client.get('/api/records/pg-concurrent-put', headers=headers).get_json()
+    assert stored['revision'] == 2
+    assert stored['title'] == success['title']
+
+
+def test_postgres_delete_update_race_never_resurrects_record(postgres_client):
+    _, headers = _register(postgres_client, 'pg_delete_update_race')
+
+    for attempt in range(6):
+        record_id = f'pg-delete-race-{attempt}'
+        created = postgres_client.post('/api/records', headers=headers, json={
+            'id': record_id, 'mode': 'travel', 'title': 'before race',
+            'date': '2026-01-02',
+        })
+        assert created.status_code == 201
+
+        results = _run_concurrent_postgres_api_calls(postgres_client, [
+            lambda thread_client, current_id=record_id: thread_client.put(
+                f'/api/records/{current_id}',
+                json={'title': 'racing update', 'revision': 1}, headers=headers,
+            ),
+            lambda thread_client, current_id=record_id: thread_client.delete(
+                f'/api/records/{current_id}', headers=headers,
+            ),
+        ])
+
+        assert results[0][0] in (200, 404)
+        assert results[1][0] == 200
+        assert postgres_client.get(
+            f'/api/records/{record_id}', headers=headers,
+        ).status_code == 404

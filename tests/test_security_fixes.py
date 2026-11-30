@@ -5,8 +5,10 @@ import os
 
 import pytest
 
+from backend import database as database_module
 from backend import helpers
 from backend.auth import hash_password
+from backend.database import JsonRecordStore, SQLiteRecordStore
 from tests.conftest import png_file, register_user
 
 
@@ -39,6 +41,9 @@ def test_record_delete_removes_files_inside_uploads(client, auth_header, tmp_pat
     upload_dir.mkdir(exist_ok=True)
     target = upload_dir / 'real-photo.png'
     target.write_bytes(b'png')
+    cached_derivative = upload_dir / '.thumbnails' / 'real-photo.png.webp'
+    cached_derivative.parent.mkdir()
+    cached_derivative.write_bytes(b'cached webp')
     resp = client.post('/api/records', data=json.dumps({
         'id': 'delete_asset_0001', 'mode': 'food', 'title': '带图记录',
         'images': ['/uploads/real-photo.png'],
@@ -47,6 +52,7 @@ def test_record_delete_removes_files_inside_uploads(client, auth_header, tmp_pat
 
     assert client.delete('/api/records/delete_asset_0001', headers=auth_header).status_code == 200
     assert not target.exists()
+    assert not cached_derivative.exists()
 
 
 def test_image_list_filters_dangerous_values(client, auth_header):
@@ -171,6 +177,182 @@ def test_import_regenerates_unsafe_ids(client, auth_header):
     imported = json.loads(resp.data)['records'][0]
     assert imported['id'] != '"><img src=x onerror=alert(1)>'
     assert len(imported['id']) >= 8
+
+
+def test_replace_import_rejects_duplicate_normalized_ids(client, auth_header):
+    _create_record(client, auth_header, id='replace_original', title='原记录')
+    resp = client.post('/api/records/import', json={
+        'records': [
+            {'id': 'duplicate_id_01', 'mode': 'travel', 'title': '第一条'},
+            {'id': 'duplicate_id_01', 'mode': 'food', 'title': '重复 ID'},
+        ],
+        'replace': True,
+    }, headers=auth_header)
+    assert resp.status_code == 400
+    assert '重复' in resp.get_json()['error']
+    records = json.loads(client.get('/api/records', headers=auth_header).data)
+    assert {record['id'] for record in records} == {'replace_original'}
+
+
+def test_sqlite_replace_retains_expense_link_and_returns_diff(tmp_path):
+    store = SQLiteRecordStore(str(tmp_path / 'replace.db'))
+    try:
+        store.create({'id': 'retained_record', 'mode': 'travel', 'title': '旧标题'}, 'owner-a')
+        store.create({'id': 'removed_record', 'mode': 'food', 'title': '将删除'}, 'owner-a')
+        store.create({'id': 'other_owner_record', 'mode': 'food', 'title': '他人记录'}, 'owner-b')
+        store.create_expense({
+            'id': 'retained_expense', 'record_id': 'retained_record',
+            'amount': 88.5, 'category': '餐饮',
+        }, 'owner-a')
+
+        saved, removed = store.replace_records([
+            {'id': 'retained_record', 'mode': 'travel', 'title': '新标题', 'revision': 1},
+            {'id': 'new_record', 'mode': 'food', 'title': '新记录'},
+        ], 'owner-a')
+
+        assert {record['id']: record['revision'] for record in saved} == {
+            'retained_record': 2, 'new_record': 1,
+        }
+        assert [record['id'] for record in removed] == ['removed_record']
+        assert store.get('retained_record', 'owner-a')['title'] == '新标题'
+        assert store.get('removed_record', 'owner-a') is None
+        assert store.get('other_owner_record', 'owner-b')['title'] == '他人记录'
+        expense = store.list_expenses(record_id='retained_record', owner_id='owner-a')
+        assert len(expense) == 1
+        assert expense[0]['id'] == 'retained_expense'
+        assert expense[0]['record_id'] == 'retained_record'
+    finally:
+        store.close()
+
+
+def test_sqlite_replace_rolls_back_when_second_actual_write_fails(tmp_path):
+    store = SQLiteRecordStore(str(tmp_path / 'replace-rollback.db'))
+    try:
+        store.create({'id': 'existing_record', 'mode': 'travel', 'title': '保持不变'}, 'owner-a')
+        with store._connect() as conn:
+            conn.execute("""
+                CREATE TRIGGER fail_second_replace_insert
+                BEFORE INSERT ON records WHEN NEW.id = 'second_new_record'
+                BEGIN SELECT RAISE(ABORT, 'simulated second write failure'); END
+            """)
+
+        with pytest.raises(store.sqlite3.IntegrityError, match='simulated second write failure'):
+            store.replace_records([
+                {'id': 'first_new_record', 'mode': 'travel', 'title': '第一笔已写入'},
+                {'id': 'second_new_record', 'mode': 'food', 'title': '第二笔写入失败'},
+            ], 'owner-a')
+
+        assert store.get('existing_record', 'owner-a')['title'] == '保持不变'
+        assert store.get('first_new_record', 'owner-a') is None
+        assert store.get('second_new_record', 'owner-a') is None
+    finally:
+        store.close()
+
+
+def test_replace_import_owner_conflict_rolls_back_earlier_writes_and_media(client):
+    first = register_user(client, 'replace_conflict_owner_a')
+    second = register_user(client, 'replace_conflict_owner_b')
+    _create_record(client, first, id='shared_replace_id', title='A 的记录')
+    _create_record(client, second, id='owner_b_old_id', title='B 的旧记录',
+                   images=['/uploads/owner-b-old.png'])
+    old_asset = os.path.join(helpers.UPLOAD_FOLDER, 'owner-b-old.png')
+    with open(old_asset, 'wb') as file:
+        file.write(b'old asset')
+
+    resp = client.post('/api/records/import', json={
+        'records': [
+            {'id': 'written_before_conflict', 'mode': 'travel', 'title': '不应提交'},
+            {'id': 'shared_replace_id', 'mode': 'food', 'title': '越权覆盖'},
+        ],
+        'replace': True,
+    }, headers=second)
+
+    assert resp.status_code == 409
+    assert json.loads(client.get('/api/records/owner_b_old_id', headers=second).data)['title'] == 'B 的旧记录'
+    assert client.get('/api/records/written_before_conflict', headers=second).status_code == 404
+    assert json.loads(client.get('/api/records/shared_replace_id', headers=first).data)['title'] == 'A 的记录'
+    assert os.path.exists(old_asset)
+
+
+def test_replace_import_cleans_only_removed_assets_after_commit(client, auth_header, monkeypatch):
+    from backend.routes import records as records_route
+
+    _create_record(client, auth_header, id='retained_asset_record', title='保留记录',
+                   images=['/uploads/retained-asset.png'])
+    _create_record(client, auth_header, id='removed_asset_record', title='删除记录',
+                   images=['/uploads/removed-asset.png'])
+    retained_asset = os.path.join(helpers.UPLOAD_FOLDER, 'retained-asset.png')
+    removed_asset = os.path.join(helpers.UPLOAD_FOLDER, 'removed-asset.png')
+    for path in (retained_asset, removed_asset):
+        with open(path, 'wb') as file:
+            file.write(b'asset')
+
+    store = helpers.get_record_store()
+    owner_id = store.list_users()[0]['id']
+    cleanup_committed = []
+    original_cleanup = records_route.delete_record_assets
+
+    def check_commit_then_cleanup(record):
+        cleanup_committed.append((record['id'], store.get(record['id'], owner_id) is None))
+        original_cleanup(record)
+
+    monkeypatch.setattr(records_route, 'delete_record_assets', check_commit_then_cleanup)
+    resp = client.post('/api/records/import', json={
+        'records': [{'id': 'retained_asset_record', 'mode': 'travel', 'title': '更新保留记录'}],
+        'replace': True,
+    }, headers=auth_header)
+
+    assert resp.status_code == 200, resp.data
+    assert resp.get_json()['records'][0]['revision'] == 2
+    assert cleanup_committed == [('removed_asset_record', True)]
+    assert os.path.exists(retained_asset)
+    assert not os.path.exists(removed_asset)
+
+
+def test_json_replace_uses_one_save_and_preserves_other_owners(tmp_path, monkeypatch):
+    store = JsonRecordStore(str(tmp_path / 'records.json'))
+    store.create({'id': 'json_retained', 'mode': 'travel', 'title': '旧标题'}, 'owner-a')
+    store.create({'id': 'json_removed', 'mode': 'food', 'title': '将删除'}, 'owner-a')
+    store.create({'id': 'json_other', 'mode': 'food', 'title': '他人记录'}, 'owner-b')
+    save_calls = []
+    original_save = store._save
+
+    def tracked_save(records):
+        save_calls.append(records)
+        original_save(records)
+
+    monkeypatch.setattr(store, '_save', tracked_save)
+    saved, removed = store.replace_records([
+        {'id': 'json_retained', 'mode': 'travel', 'title': '新标题', 'revision': 1},
+        {'id': 'json_new', 'mode': 'food', 'title': '新记录'},
+    ], 'owner-a')
+
+    assert len(save_calls) == 1
+    assert {record['id']: record['revision'] for record in saved} == {
+        'json_retained': 2, 'json_new': 1,
+    }
+    assert [record['id'] for record in removed] == ['json_removed']
+    assert store.get('json_retained', 'owner-a')['title'] == '新标题'
+    assert store.get('json_other', 'owner-b')['title'] == '他人记录'
+    assert store.get('json_removed', 'owner-a') is None
+
+
+def test_json_replace_save_failure_leaves_file_unchanged(tmp_path, monkeypatch):
+    metadata_file = tmp_path / 'records.json'
+    store = JsonRecordStore(str(metadata_file))
+    store.create({'id': 'json_original', 'mode': 'travel', 'title': '原记录'}, 'owner-a')
+    before = metadata_file.read_bytes()
+
+    def fail_save(records):
+        raise OSError('simulated JSON save failure')
+
+    monkeypatch.setattr(store, '_save', fail_save)
+    with pytest.raises(OSError, match='simulated JSON save failure'):
+        store.replace_records([
+            {'id': 'json_replacement', 'mode': 'food', 'title': '不应保存'},
+        ], 'owner-a')
+
+    assert metadata_file.read_bytes() == before
 
 
 # ── 分享密码长度 ──

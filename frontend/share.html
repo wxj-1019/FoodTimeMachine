@@ -52,6 +52,12 @@
             const esc = value => String(value == null ? '' : value).replace(/[&<>"']/g,
                 char => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[char]));
 
+            // 列表只请求本地分享的固定缩略图；record.images 保留原始 URL 供画廊使用。
+            function shareListImage(url) {
+                if (typeof url !== 'string' || !url.startsWith('/api/share/') || !url.includes('/media/')) return url;
+                return `${url}${url.includes('?') ? '&' : '?'}variant=thumb`;
+            }
+
             function initTheme() {
                 const saved = localStorage.getItem('footprint_theme');
                 const theme = saved || (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light');
@@ -93,8 +99,8 @@
                 content.innerHTML = `<section class="share-album" aria-label="分享的足迹">${records.map((record, recordIndex) => {
                     const images = record.images || [];
                     const mode = modeName[record.mode] || '食光';
-                    const cover = images.length ? `<img src="${esc(images[0])}" alt="${esc(record.title)}">` : `<div class="share-cover-fallback"><span data-icon="${record.mode === 'travel' ? 'compass' : 'utensils'}"></span></div>`;
-                    const thumbnails = images.length > 1 ? `<div class="share-thumbnails">${images.map((url, imageIndex) => `<button type="button" class="share-thumbnail" data-record="${recordIndex}" data-image="${imageIndex}" aria-label="查看第 ${imageIndex + 1} 张照片"><img src="${esc(url)}" alt=""></button>`).join('')}</div>` : '';
+                    const cover = images.length ? `<img src="${esc(shareListImage(images[0]))}" alt="${esc(record.title)}" loading="lazy" decoding="async">` : `<div class="share-cover-fallback"><span data-icon="${record.mode === 'travel' ? 'compass' : 'utensils'}"></span></div>`;
+                    const thumbnails = images.length > 1 ? `<div class="share-thumbnails">${images.map((url, imageIndex) => `<button type="button" class="share-thumbnail" data-record="${recordIndex}" data-image="${imageIndex}" aria-label="查看第 ${imageIndex + 1} 张照片"><img src="${esc(shareListImage(url))}" alt="" loading="lazy" decoding="async"></button>`).join('')}</div>` : '';
                     return `<article class="share-card">
                         <button type="button" class="share-cover" data-record="${recordIndex}" data-image="0" aria-label="浏览 ${esc(record.title)} 的照片">${cover}${images.length ? `<span class="share-photo-count">${images.length} 张照片</span>` : ''}</button>
                         <div class="share-info"><span class="share-badge">${esc(mode)}</span><h2 class="share-title">${esc(record.title)}</h2>

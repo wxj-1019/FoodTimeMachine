@@ -6,6 +6,7 @@
 import atexit
 import os
 import re
+import tempfile
 import threading
 import uuid
 import ipaddress
@@ -15,6 +16,7 @@ from datetime import datetime
 import shutil
 
 from flask import g, has_request_context
+from PIL import Image, ImageOps
 from werkzeug.utils import secure_filename
 
 from backend.exif_extractor import extract_gps_from_image, get_image_info, extract_datetime_from_image
@@ -34,6 +36,8 @@ BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 PROJECT_ROOT = os.path.dirname(BASE_DIR)
 FRONTEND_DIR = os.path.join(PROJECT_ROOT, 'frontend')
 UPLOAD_FOLDER = os.path.join(BASE_DIR, 'uploads')
+THUMBNAIL_DIRNAME = '.thumbnails'
+THUMBNAIL_MAX_EDGE = 640
 ALLOWED_EXTENSIONS = {'png', 'jpg', 'jpeg', 'gif', 'bmp', 'webp', 'heic', 'heif'}
 METADATA_FILE = os.path.join(BASE_DIR, 'records.json')
 STORAGE_PROVIDER = os.environ.get('STORAGE_PROVIDER', 'local')
@@ -356,17 +360,98 @@ def _safe_upload_path(image_url):
     return filepath
 
 
+def _safe_local_upload_path(filename):
+    """仅解析上传根目录中的单个安全文件名，不接受目录或任意输出路径。"""
+    if not isinstance(filename, str) or not SAFE_UPLOAD_NAME.fullmatch(filename):
+        return None
+    if os.path.basename(filename) != filename:
+        return None
+    return _safe_upload_path(f'/uploads/{filename}')
+
+
+def _thumbnail_cache_path(filename):
+    """返回固定 thumb 变体的缓存路径；不安全的文件名或缓存目录返回 None。"""
+    if not isinstance(filename, str) or not SAFE_UPLOAD_NAME.fullmatch(filename):
+        return None
+    if os.path.basename(filename) != filename:
+        return None
+    upload_root = os.path.realpath(UPLOAD_FOLDER)
+    cache_root = os.path.realpath(os.path.join(upload_root, THUMBNAIL_DIRNAME))
+    if os.path.dirname(cache_root) != upload_root:
+        return None
+    cache_path = os.path.realpath(os.path.join(cache_root, f'{filename}.webp'))
+    if os.path.dirname(cache_path) != cache_root:
+        return None
+    return cache_path
+
+
+def get_or_create_thumbnail(filename):
+    """为已有本地原图生成最大边 640px 的 WebP，复用未过期的原子缓存。
+
+    缓存仅以原始完整文件名命名；原图修改时间比缓存新时重新生成。
+    不安全或不存在的原图返回 None，解码及写入错误由调用方显式处理。
+    """
+    source_path = _safe_local_upload_path(filename)
+    cache_path = _thumbnail_cache_path(filename)
+    if not source_path or not cache_path or not os.path.isfile(source_path):
+        return None
+
+    try:
+        source_mtime_ns = os.stat(source_path).st_mtime_ns
+        if os.path.isfile(cache_path) and os.stat(cache_path).st_mtime_ns >= source_mtime_ns:
+            return cache_path
+    except OSError:
+        # 原图或缓存可能在并发删除/替换；后续打开与原子写入会给出明确结果。
+        pass
+
+    cache_dir = os.path.dirname(cache_path)
+    os.makedirs(cache_dir, exist_ok=True)
+    temp_path = None
+    try:
+        with Image.open(source_path) as original:
+            image = ImageOps.exif_transpose(original)
+            if max(image.size) > THUMBNAIL_MAX_EDGE:
+                image.thumbnail((THUMBNAIL_MAX_EDGE, THUMBNAIL_MAX_EDGE), Image.Resampling.LANCZOS)
+            if image.mode not in ('RGB', 'RGBA'):
+                has_alpha = 'A' in image.mode or 'transparency' in image.info
+                image = image.convert('RGBA' if has_alpha else 'RGB')
+
+            fd, temp_path = tempfile.mkstemp(prefix='.thumb-', suffix='.tmp', dir=cache_dir)
+            with os.fdopen(fd, 'wb') as output:
+                image.save(output, format='WEBP', quality=82, method=4)
+        os.replace(temp_path, cache_path)
+        temp_path = None
+    finally:
+        if temp_path and os.path.exists(temp_path):
+            try:
+                os.remove(temp_path)
+            except OSError:
+                pass
+    return cache_path
+
+
+def _delete_cached_thumbnail(filename):
+    cache_path = _thumbnail_cache_path(filename)
+    if cache_path and os.path.isfile(cache_path):
+        try:
+            os.remove(cache_path)
+        except OSError:
+            pass
+
+
 def delete_record_assets(record):
     """删除记录关联的本地或云端图片资源；只允许删除上传目录内的文件。"""
     for image_url in record.get('images', []):
         if not isinstance(image_url, str):
             continue
         filepath = _safe_upload_path(image_url)
-        if filepath and os.path.isfile(filepath):
-            try:
-                os.remove(filepath)
-            except OSError:
-                pass
+        if filepath:
+            if os.path.isfile(filepath):
+                try:
+                    os.remove(filepath)
+                except OSError:
+                    pass
+            _delete_cached_thumbnail(os.path.basename(filepath))
 
     for image_meta in record.get('metadata', {}).get('images', []):
         storage_key = image_meta.get('storage_key') or image_meta.get('filename')

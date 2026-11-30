@@ -47,26 +47,26 @@
     <link rel="stylesheet" href="css/design-system.css">
     <link rel="stylesheet" href="css/home.css">
 
-    <!-- Leaflet, MarkerCluster & Confetti Vendor Scripts (Globe.gl 已改造为按需懒加载) -->
-    <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
-    <script src="https://cdn.jsdelivr.net/npm/leaflet.markercluster@1.5.3/dist/leaflet.markercluster.min.js"></script>
-    <script src="https://cdn.jsdelivr.net/npm/canvas-confetti@1.9.3/dist/confetti.browser.min.js"></script>
+    <!-- 可选地图/工具 deferred 下载，避免阻塞首屏解析；执行顺序仍按文档顺序。 -->
+    <script defer src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+    <script defer src="https://cdn.jsdelivr.net/npm/leaflet.markercluster@1.5.3/dist/leaflet.markercluster.min.js"></script>
+    <script defer src="https://cdn.jsdelivr.net/npm/canvas-confetti@1.9.3/dist/confetti.browser.min.js"></script>
 
-    <!-- Modular Feature Scripts -->
+    <!-- 核心状态/图标/弹窗保持同步；可选功能在 DOM ready 前按序执行。 -->
     <script src="js/i18n.js"></script>
     <script src="js/storage.js"></script>
     <script src="js/dialog.js"></script>
-    <script src="js/replay.js"></script>
-    <script src="js/food-wheel.js"></script>
-    <script src="js/coord-transform.js"></script>
-    <script src="js/nearby-food.js"></script>
-    <script src="js/food-rank.js"></script>
-    <script src="js/share-link.js"></script>
-    <script src="js/globe-conquest.js"></script>
-    <script src="js/passport.js"></script>
-    <script src="js/badges.js"></script>
-    <script src="js/packing-list.js"></script>
-    <script src="js/love-capsule.js"></script>
+    <script defer src="js/replay.js"></script>
+    <script defer src="js/food-wheel.js"></script>
+    <script defer src="js/coord-transform.js"></script>
+    <script defer src="js/nearby-food.js"></script>
+    <script defer src="js/food-rank.js"></script>
+    <script defer src="js/share-link.js"></script>
+    <script defer src="js/globe-conquest.js"></script>
+    <script defer src="js/passport.js"></script>
+    <script defer src="js/badges.js"></script>
+    <script defer src="js/packing-list.js"></script>
+    <script defer src="js/love-capsule.js"></script>
     <script src="js/icons.js"></script>
     <script src="js/motion.js"></script>
 </head>
@@ -161,7 +161,14 @@
                     <button type="button" id="btn-clear-search" aria-label="清除搜索" onclick="clearRecordSearch(true)" hidden>✕</button>
                 </label>
             </div>
-            <div class="photo-grid motion-results" id="photo-grid"></div>
+            <div class="photo-grid motion-results" id="photo-grid">
+                <div class="skeleton-card" aria-hidden="true"><div class="skeleton" style="aspect-ratio:4/3;border-radius:14px"></div></div>
+                <div class="skeleton-card" aria-hidden="true"><div class="skeleton" style="aspect-ratio:4/3;border-radius:14px"></div></div>
+                <div class="skeleton-card" aria-hidden="true"><div class="skeleton" style="aspect-ratio:4/3;border-radius:14px"></div></div>
+                <div class="skeleton-card" aria-hidden="true"><div class="skeleton" style="aspect-ratio:4/3;border-radius:14px"></div></div>
+                <div class="skeleton-card" aria-hidden="true"><div class="skeleton" style="aspect-ratio:4/3;border-radius:14px"></div></div>
+                <div class="skeleton-card" aria-hidden="true"><div class="skeleton" style="aspect-ratio:4/3;border-radius:14px"></div></div>
+            </div>
             <button type="button" class="btn btn-ghost album-load-more" id="btn-load-more" onclick="loadMoreRecords()" hidden>显示更多</button>
             <div class="empty motion-results" id="empty" style="display:none">
                 <div class="empty-icon" id="empty-icon" data-icon="camera"></div>
@@ -360,8 +367,8 @@
                 <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-bottom:16px;">
                     <div class="form-group" style="margin-bottom:0;position:relative">
                         <label class="form-label" id="label-location" for="input-location">旅行地点</label>
-                        <input type="text" class="form-input" id="input-location" placeholder="搜索旅行地点" oninput="debounceSearch()">
-                        <div class="search-results" id="search-results"></div>
+                        <input type="text" class="form-input" id="input-location" placeholder="搜索旅行地点" role="combobox" aria-autocomplete="list" aria-controls="search-results" aria-expanded="false" autocomplete="off" oninput="handleLocationInput()" onkeydown="handleLocationKeydown(event)">
+                        <div class="search-results" id="search-results" role="listbox" aria-label="地点搜索结果" hidden></div>
                     </div>
                     <div class="form-group" style="margin-bottom:0;">
                         <label class="form-label" id="label-date" for="input-date">日期</label>
@@ -497,16 +504,6 @@
     <div class="toast" id="toast" role="status"></div>
 
     <script>
-        // 首屏记录加载期间先渲染骨架屏（init 完成后由 render() 清除）
-        (() => {
-            const photoGrid = document.getElementById('photo-grid');
-            if (photoGrid) {
-                photoGrid.innerHTML = Array.from({ length: 6 }, () =>
-                    '<div class="skeleton-card" aria-hidden="true"><div class="skeleton" style="aspect-ratio:4/3;border-radius:14px"></div></div>'
-                ).join('');
-            }
-        })();
-
         // ========== 安全防护与 XSS 转义 ==========
         function escapeHtml(str) {
             if (str === null || str === undefined) return '';
@@ -772,6 +769,57 @@
             apiAvailable: false,
             guideStep: 0
         };
+
+        // 每份新增/编辑草稿都有独立生命周期，旧异步任务不能写入后来打开的表单。
+        let draftSequence = 0;
+        let searchSequence = 0;
+        let activeLocationOption = -1;
+        function createDraftSession() {
+            return { id: ++draftSequence, pendingUploads: 0, saving: false, locationVersion: 0, locationSource: 'empty', progressTimer: null, recordId: null, baseRevision: null };
+        }
+        let activeDraft = createDraftSession();
+        function isCurrentDraft(session) { return session === activeDraft; }
+        function updateSaveButtonState() {
+            const button = document.getElementById('btn-save-record');
+            if (!button) return;
+            if (!button.dataset.idleLabel) button.dataset.idleLabel = button.textContent;
+            const pending = activeDraft.pendingUploads > 0;
+            button.disabled = pending || activeDraft.saving;
+            button.textContent = activeDraft.saving
+                ? (currentLang === 'en' ? 'Saving…' : '保存中…')
+                : (pending ? (currentLang === 'en' ? 'Uploading photos…' : '图片上传中…') : button.dataset.idleLabel);
+            if (pending || activeDraft.saving) button.setAttribute('aria-busy', 'true');
+            else button.removeAttribute('aria-busy');
+        }
+        function resetUploadProgress() {
+            const progress = document.getElementById('upload-progress');
+            const fill = document.getElementById('progress-fill');
+            const text = document.getElementById('progress-text');
+            if (progress) progress.style.display = 'none';
+            if (fill) fill.style.width = '0%';
+            if (text) text.textContent = '';
+        }
+        function resetDraftSession() {
+            clearTimeout(activeDraft.progressTimer);
+            clearTimeout(searchTimeout);
+            searchSequence++;
+            activeDraft = createDraftSession();
+            state.savingRecord = false;
+            window._lat = null;
+            window._lng = null;
+            hideLocationSuggestions();
+            resetUploadProgress();
+            updateSaveButtonState();
+            return activeDraft;
+        }
+        function setDraftLocation(text, latitude, longitude, source, session = activeDraft) {
+            if (!isCurrentDraft(session)) return null;
+            document.getElementById('input-location').value = text || '';
+            window._lat = latitude ?? null;
+            window._lng = longitude ?? null;
+            session.locationSource = source;
+            return ++session.locationVersion;
+        }
 
         // 情侣空间功能已下线：清理遗留的本地键与配置
         ['couple_mode', 'together_date', 'partner_name'].forEach(key => localStorage.removeItem(key));
@@ -1143,18 +1191,22 @@
             }
         };
 
-        function resolveAssetUrl(url) {
+        function resolveAssetUrl(url, variant = 'full') {
             if (!url || /^(data:|blob:)/.test(url)) return url;
             const base = getApiBase();
-            // 本地 /uploads/ 相对路径(或已拼接 base 的完整本地地址)才需要附加 token
+            // 仅本地上传派生缩略图；云存储、外链和原始详情保持原 URL。
             const isLocalUpload = url.startsWith('/uploads/') || (base && url.startsWith(`${base}/uploads/`));
-            const resolved = (base && url.startsWith('/')) ? `${base}${url}` : url;
+            let resolved = (base && url.startsWith('/')) ? `${base}${url}` : url;
             if (isLocalUpload) {
+                if (variant === 'thumb') {
+                    const sep = resolved.includes('?') ? '&' : '?';
+                    resolved = `${resolved}${sep}variant=thumb`;
+                }
                 // 严格安全策略：仅使用受限的短期 Media Token，坚决不回退主登录凭据 JWT 到图片 URL
                 const tokenToUse = _cachedMediaToken || null;
                 if (tokenToUse) {
                     const sep = resolved.includes('?') ? '&' : '?';
-                    return `${resolved}${sep}token=${encodeURIComponent(tokenToUse)}`;
+                    resolved = `${resolved}${sep}token=${encodeURIComponent(tokenToUse)}`;
                 }
             }
             return resolved;
@@ -1234,6 +1286,7 @@
                         <div style="max-height:360px;overflow-y:auto;display:flex;flex-direction:column;gap:10px;">
                             ${list.map(item => {
                                 const isFailed = item.status === 'failed';
+                                const isConflict = isFailed && !!item.conflict;
                                 const title = item.payload?.title || item.payload?.id
                                     || (item.action === 'sync_feature' && (featureNames[item.featureKey] || item.featureKey))
                                     || (item.action === 'delete_expense' && `删除费用 · ${item.recordId}`)
@@ -1250,11 +1303,13 @@
                                                 </span>
                                             </div>
                                             <div style="font-size:12px;color:${isFailed ? '#EF4444' : 'var(--text-muted)'};margin-top:2px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">
-                                                ${isFailed ? `失败 (${item.retryCount || 0}次重试): ${errMsg}` : (item.lastError ? `最近错误: ${errMsg}` : `等待同步中 (重试 ${item.retryCount || 0} 次)`)}
+                                                ${isConflict ? '版本冲突：请比较后选择保留哪个版本' : (isFailed ? `失败 (${item.retryCount || 0}次重试): ${errMsg}` : (item.lastError ? `最近错误: ${errMsg}` : `等待同步中 (重试 ${item.retryCount || 0} 次)`))}
                                             </div>
                                         </div>
                                         <div style="display:flex;gap:6px;">
-                                            <button class="btn btn-ghost btn-sm" style="padding:4px 8px;font-size:12px;" onclick="window.outboxRetryOne('${item.id}')">重试</button>
+                                            ${isConflict
+                                                ? `<button class="btn btn-primary btn-sm" style="padding:4px 8px;font-size:12px;" onclick="window.outboxInspectConflict('${item.id}')">解决冲突</button>`
+                                                : `<button class="btn btn-ghost btn-sm" style="padding:4px 8px;font-size:12px;" onclick="window.outboxRetryOne('${item.id}')">重试</button>`}
                                             <button class="btn btn-danger btn-sm" style="padding:4px 8px;font-size:12px;" onclick="window.outboxDiscardOne('${item.id}')">丢弃</button>
                                         </div>
                                     </div>
@@ -1264,6 +1319,69 @@
                     </div>
                 `;
             }
+
+            function conflictRecordHtml(record, emptyText) {
+                if (!record) return `<p style="color:var(--text-muted)">${escapeHtml(emptyText)}</p>`;
+                return `<pre style="max-height:260px;overflow:auto;white-space:pre-wrap;word-break:break-word;font-size:12px;color:var(--text-sec);background:var(--bg-subtle);padding:12px;border-radius:10px;">${escapeHtml(JSON.stringify(record, null, 2))}</pre>`;
+            }
+
+            window.outboxInspectConflict = async function(id) {
+                const items = await FootprintDB.getAllOutbox();
+                const item = items.find(entry => entry.id === id);
+                if (!item?.conflict) return;
+                const cloud = item.conflict.current_record || null;
+                showFeatureModal('记录版本冲突', `
+                    <p style="color:var(--text-sec);font-size:13px;">云端记录在你编辑期间发生变化。本地草稿仍保留，只有明确选择后才会解决此冲突。</p>
+                    <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:14px;">
+                        <section><h3>我的修改</h3>${conflictRecordHtml(item.payload, '本地内容不可用')}</section>
+                        <section><h3>冲突时的云端版本</h3>${conflictRecordHtml(cloud, '云端详情不可用，选择时将重新获取')}</section>
+                    </div>
+                    <div style="display:flex;gap:10px;justify-content:flex-end;flex-wrap:wrap;margin-top:16px;">
+                        <button class="btn btn-ghost" data-conflict-action onclick="window.outboxResolveConflict('${item.id}', 'cloud')">使用云端版本</button>
+                        <button class="btn btn-primary" data-conflict-action onclick="window.outboxResolveConflict('${item.id}', 'local')">保留我的修改</button>
+                    </div>
+                `);
+            };
+
+            window.outboxResolveConflict = async function(id, choice) {
+                const items = await FootprintDB.getAllOutbox();
+                const item = items.find(entry => entry.id === id);
+                if (!item?.conflict || !item.recordId) return;
+                document.querySelectorAll('#modal-feature [data-conflict-action]').forEach(button => { button.disabled = true; });
+                try {
+                    // 展示内容可能已过期，作出选择前始终重新读取权威云端版本。
+                    const cloud = await apiFetch(`/api/records/${encodeURIComponent(item.recordId)}`);
+                    let saved = cloud;
+                    if (choice === 'local') {
+                        const payload = { ...item.payload, id: cloud.id, revision: cloud.revision || 1 };
+                        saved = await apiFetch(`/api/records/${encodeURIComponent(item.recordId)}`, {
+                            method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload)
+                        });
+                    }
+                    await FootprintDB.saveRecord(saved);
+                    await FootprintDB.removeOutbox(item.id);
+                    const idx = state.records.findIndex(record => record.id === saved.id);
+                    if (idx >= 0) state.records.splice(idx, 1, saved);
+                    else state.records.unshift(saved);
+                    persistLocalRecords();
+                    render();
+                    closeModal('feature');
+                    await updateConnectionBadge(true);
+                    toast(choice === 'local' ? '已按最新云端版本保留我的修改' : '已使用云端版本，本地冲突已解决');
+                } catch (error) {
+                    if (error.status === 409) {
+                        item.conflict = error.data || item.conflict;
+                        item.lastError = error.message;
+                        item.status = 'failed';
+                        await FootprintDB.updateOutbox(item);
+                        toast('云端版本再次变化，请重新比较');
+                        await window.outboxInspectConflict(id);
+                    } else {
+                        toast(`暂时无法解决冲突: ${error.message || '请稍后重试'}`);
+                        document.querySelectorAll('#modal-feature [data-conflict-action]').forEach(button => { button.disabled = false; });
+                    }
+                }
+            };
 
             window.outboxRetryOne = async function(id) {
                 await FootprintDB.retryFailed(id);
@@ -1291,8 +1409,8 @@
             };
 
             window.outboxRetryAll = async function() {
-                await FootprintDB.retryAllFailed();
-                toast('已重置所有失败项为待重试');
+                const retryCount = await FootprintDB.retryAllFailed();
+                toast(retryCount ? `已重置 ${retryCount} 个非冲突失败项` : '没有可自动重试的项目，版本冲突请逐项处理');
                 if (state.apiAvailable && window.SyncEngine) {
                     await SyncEngine.flushOutbox(apiFetch);
                 }
@@ -1545,31 +1663,33 @@
         function firstLocatedImageMeta() {
             return state.imageMeta.find(hasCoordinates);
         }
-        function syncLocationFromImageMeta(meta) {
-            if (hasCoordinates(meta)) {
-                window._lat = meta.latitude;
-                window._lng = meta.longitude;
-                const locInput = document.getElementById('input-location');
-                if (!locInput.value.trim() || locInput.value.startsWith('GPS ')) {
-                    locInput.value = `GPS ${Number(meta.latitude).toFixed(4)}, ${Number(meta.longitude).toFixed(4)}`;
-                    // 逆地理编码推断真实城市地名与智能起名
-                    apiFetch(`/api/reverse-geocode?lat=${meta.latitude}&lng=${meta.longitude}`)
-                        .then(res => {
-                            if (res && res.address) {
-                                locInput.value = res.address;
-                                const titleInput = document.getElementById('input-title');
-                                if (!titleInput.value.trim()) {
-                                    const parts = res.address.split('·');
-                                    const shortName = parts[1] ? parts[1].trim() : res.address;
-                                    titleInput.value = `[${shortName}] ${selectedRecordType === 'food' ? '寻味探店' : '旅行漫步'}`;
-                                }
-                                toast('已自动推断拍摄地点与标题！');
-                            }
-                        })
-                        .catch(() => {});
-                }
+        function syncLocationFromImageMeta(meta, session = activeDraft) {
+            if (!isCurrentDraft(session)) return;
+            const locInput = document.getElementById('input-location');
+            const canUseImageLocation = !['manual', 'selection'].includes(session.locationSource)
+                && (!locInput.value.trim() || locInput.value.startsWith('GPS '));
+            if (hasCoordinates(meta) && canUseImageLocation) {
+                const locationVersion = setDraftLocation(
+                    `GPS ${Number(meta.latitude).toFixed(4)}, ${Number(meta.longitude).toFixed(4)}`,
+                    meta.latitude, meta.longitude, 'exif', session
+                );
+                // 逆地理编码只能更新同一份草稿、同一版地点，且不得覆盖手动输入。
+                apiFetch(`/api/reverse-geocode?lat=${meta.latitude}&lng=${meta.longitude}`)
+                    .then(res => {
+                        const address = res?.address || res?.formatted_address;
+                        if (!address || !isCurrentDraft(session) || session.locationVersion !== locationVersion) return;
+                        setDraftLocation(address, meta.latitude, meta.longitude, 'exif', session);
+                        const titleInput = document.getElementById('input-title');
+                        if (!titleInput.value.trim()) {
+                            const parts = address.split('·');
+                            const shortName = parts[1] ? parts[1].trim() : address;
+                            titleInput.value = `[${shortName}] ${selectedRecordType === 'food' ? '寻味探店' : '旅行漫步'}`;
+                        }
+                        toast('已自动推断拍摄地点与标题！');
+                    })
+                    .catch(() => {});
             }
-            if (meta?.date_taken) {
+            if (meta?.date_taken && isCurrentDraft(session)) {
                 const dateInput = document.getElementById('input-date');
                 const today = new Date().toISOString().split('T')[0];
                 if (!dateInput.value || dateInput.value === today) {
@@ -1655,12 +1775,15 @@
         }
 
         function setRecordSearch(value) {
-            state.searchQuery = value || '';
-            state.visibleCount = 12;
+            const query = value || '';
+            const changed = query !== (state.searchQuery || '');
+            state.searchQuery = query;
             const clearButton = document.getElementById('btn-clear-search');
-            if (clearButton) clearButton.hidden = !state.searchQuery;
+            if (clearButton) clearButton.hidden = !query;
+            if (!changed) return;
+            state.visibleCount = 12;
             render();
-            initMainMap();
+            scheduleMainMapSearchUpdate();
         }
 
         function clearRecordSearch(focusInput = false) {
@@ -1788,10 +1911,14 @@
             if (!host) return;
             const latest = (records || [])[0];
             if (!latest) {
+                host.dataset.heroKey = '';
                 host.innerHTML = `<div class="hero-empty"><div class="hero-empty-ring" aria-hidden="true"></div><strong>${currentLang === 'en' ? 'Your first moment awaits' : '第一段食光，等你落笔'}</strong><span>${currentLang === 'en' ? 'A photo, a flavor and a place are enough to begin.' : '一张照片、一种味道、一个地方，就足以开始。'}</span></div>`;
                 return;
             }
-            const image = latest.images && latest.images[0] ? `<img loading="eager" decoding="async" onload="this.classList.add('is-loaded')" src="${escapeHtml(resolveAssetUrl(latest.images[0]))}" alt="${escapeHtml(latest.title)}">` : '';
+            const heroKey = [currentLang, latest.id, latest.revision || '', latest.updatedAt || '', latest.title, latest.date || '', latest.images?.[0] || ''].join(':');
+            if (host.dataset.heroKey === heroKey) return;
+            host.dataset.heroKey = heroKey;
+            const image = latest.images && latest.images[0] ? `<img loading="eager" decoding="async" onload="this.classList.add('is-loaded')" src="${escapeHtml(resolveAssetUrl(latest.images[0], 'thumb'))}" alt="${escapeHtml(latest.title)}">` : '';
             host.innerHTML = `<button type="button" class="hero-spotlight-card" aria-label="${escapeHtml(latest.title)}"><div class="hero-spotlight-media">${image}</div><div class="hero-spotlight-caption"><span class="label">${currentLang === 'en' ? 'LATEST MEMORY' : '最近食光'}</span><strong>${escapeHtml(latest.title)}</strong><time>${escapeHtml(latest.date || '')}</time></div></button>`;
             const card = host.querySelector('button');
             if (card) card.addEventListener('click', () => viewRecord(latest.id));
@@ -1903,7 +2030,10 @@
                 loadMore.hidden = remaining === 0;
                 loadMore.textContent = isEn ? `Show ${remaining} more` : `显示更多（还有 ${remaining} 条）`;
             }
-            if (window.AppIcons) AppIcons.renderAll();
+            if (window.AppIcons) {
+                AppIcons.renderAll(grid);
+                AppIcons.renderAll(empty);
+            }
         }
 
         const photoGrid = document.getElementById('photo-grid');
@@ -1939,7 +2069,7 @@
                 // 1 图单幅大卡
                 return `
                     <div class="photo-mosaic-wrap photo-mosaic-1">
-                        <img loading="lazy" decoding="async" onload="this.classList.add('is-loaded')" src="${escapeHtml(resolveAssetUrl(list[0]))}" alt="${safeTitle}" onerror="this.src='data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 400 300%22><rect fill=%22%231a1a24%22 width=%22400%22 height=%22300%22/><text x=%22200%22 y=%22150%22 fill=%22%23666%22 text-anchor=%22middle%22 font-size=%2216%22>No Image</text></svg>'">
+                        <img loading="lazy" decoding="async" onload="this.classList.add('is-loaded')" src="${escapeHtml(resolveAssetUrl(list[0], 'thumb'))}" alt="${safeTitle}" onerror="this.src='data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 400 300%22><rect fill=%22%231a1a24%22 width=%22400%22 height=%22300%22/><text x=%22200%22 y=%22150%22 fill=%22%23666%22 text-anchor=%22middle%22 font-size=%2216%22>No Image</text></svg>'">
                         <div class="photo-count-pill">1图</div>
                     </div>`;
             }
@@ -1951,11 +2081,11 @@
                     if (i < list.length) {
                         cells.push(`
                             <div class="photo-mosaic-cell">
-                                <img loading="lazy" decoding="async" onload="this.classList.add('is-loaded')" src="${escapeHtml(resolveAssetUrl(list[i]))}" alt="${safeTitle} - ${i+1}">
+                                <img loading="lazy" decoding="async" onload="this.classList.add('is-loaded')" src="${escapeHtml(resolveAssetUrl(list[i], 'thumb'))}" alt="${safeTitle} - ${i+1}">
                             </div>`);
                     } else {
                         // 未铺满时的模糊卡片占位：从已有照片中取景，配合磨砂毛玻璃与高光点缀，告别黑块
-                        const blurSrc = resolveAssetUrl(list[i % list.length]);
+                        const blurSrc = resolveAssetUrl(list[i % list.length], 'thumb');
                         cells.push(`
                             <div class="photo-mosaic-cell photo-mosaic-placeholder">
                                 <div class="photo-mosaic-placeholder-blur" style="background-image:url('${escapeHtml(blurSrc)}')"></div>
@@ -1980,12 +2110,12 @@
                 if (i < list.length && i < 9) {
                     cells9.push(`
                         <div class="photo-mosaic-cell">
-                            <img loading="lazy" decoding="async" onload="this.classList.add('is-loaded')" src="${escapeHtml(resolveAssetUrl(list[i]))}" alt="${safeTitle} - ${i+1}">
+                            <img loading="lazy" decoding="async" onload="this.classList.add('is-loaded')" src="${escapeHtml(resolveAssetUrl(list[i], 'thumb'))}" alt="${safeTitle} - ${i+1}">
                             ${(i === 8 && overflow > 0) ? `<div class="photo-mosaic-more-badge">+${overflow}</div>` : ''}
                         </div>`);
                 } else {
                     // 未铺满 9 格时的模糊卡片占位
-                    const blurSrc = resolveAssetUrl(list[i % list.length]);
+                    const blurSrc = resolveAssetUrl(list[i % list.length], 'thumb');
                     cells9.push(`
                         <div class="photo-mosaic-cell photo-mosaic-placeholder">
                             <div class="photo-mosaic-placeholder-blur" style="background-image:url('${escapeHtml(blurSrc)}')"></div>
@@ -2249,70 +2379,91 @@
         }
 
         async function processFiles(files) {
+            const imageFiles = files.filter(file => file.type.startsWith('image/'));
+            if (!imageFiles.length) { toast('没有可上传的图片'); return; }
+            const session = activeDraft;
+            if (session.saving) { toast('记录正在保存，请稍后再添加图片'); return; }
+            session.pendingUploads++;
+            updateSaveButtonState();
+            clearTimeout(session.progressTimer);
             const progress = document.getElementById('upload-progress');
             const fill = document.getElementById('progress-fill');
             const text = document.getElementById('progress-text');
             progress.style.display = 'block';
+            fill.style.width = '0%';
+            text.textContent = `已上传 0/${imageFiles.length}`;
             let loaded = 0;
-            const imageFiles = files.filter(file => file.type.startsWith('image/'));
-            if (!imageFiles.length) {
-                text.textContent = '没有可上传的图片';
-                setTimeout(() => progress.style.display = 'none', 1000);
-                return;
-            }
             const maxBytes = (getConfig().uploadSize || 10) * 1024 * 1024;
-            for (const file of imageFiles) {
-                if (file.size > maxBytes) {
-                    loaded++;
-                    text.textContent = `${file.name} 超过大小限制`;
-                    continue;
-                }
-                try {
-                    const formData = new FormData();
-                    formData.append('file', file);
-                    const result = await apiFetch('/api/upload', { method: 'POST', body: formData });
-                    state.images.push(result.url);
-                    state.imageMeta.push({ ...result });
-                    syncLocationFromImageMeta(result);
-                } catch (error) {
-                    if (error.status === 401) {
-                        toast('登录已失效，请重新登录');
-                        break;
-                    }
-                    if (error.status) {
-                        // 包含 HTTP 状态码 (4xx, 5xx) 均代表服务端已收到请求并响应，不可误判为离线脱机
-                        if (error.status >= 500) {
-                            toast(`服务端错误 (${error.status}): ${error.message || '系统繁忙，请稍后重试'}`);
-                        } else {
-                            toast(`${file.name} 上传失败: ${error.message || '格式或大小受限'}`);
-                        }
+            try {
+                for (const file of imageFiles) {
+                    if (!isCurrentDraft(session)) break;
+                    if (file.size > maxBytes) {
+                        loaded++;
+                        text.textContent = `${file.name} 超过大小限制`;
                         continue;
                     }
-                    // 仅当纯网络层故障或真正脱机断网时才压缩留存于本地离线环境
-                    let dataUrl = '';
-                    if (window.ImageCompressor) {
-                        const comp = await ImageCompressor.compressImageFile(file);
-                        dataUrl = comp.dataUrl;
-                    } else {
-                        dataUrl = await readFileAsDataURL(file);
+                    try {
+                        const formData = new FormData();
+                        formData.append('file', file);
+                        const result = await apiFetch('/api/upload', { method: 'POST', body: formData });
+                        if (!isCurrentDraft(session)) break;
+                        state.images.push(result.url);
+                        state.imageMeta.push({ ...result });
+                        syncLocationFromImageMeta(result, session);
+                    } catch (error) {
+                        if (!isCurrentDraft(session)) break;
+                        if (error.status === 401) {
+                            toast('登录已失效，请重新登录');
+                            break;
+                        }
+                        if (error.status) {
+                            // 服务端已响应的错误不能误判为离线。
+                            if (error.status >= 500) {
+                                toast(`服务端错误 (${error.status}): ${error.message || '系统繁忙，请稍后重试'}`);
+                            } else {
+                                toast(`${file.name} 上传失败: ${error.message || '格式或大小受限'}`);
+                            }
+                            continue;
+                        }
+                        // 仅网络故障才压缩留存于本地；离线任务同样归属当前草稿。
+                        let dataUrl = '';
+                        if (window.ImageCompressor) {
+                            const comp = await ImageCompressor.compressImageFile(file);
+                            dataUrl = comp.dataUrl;
+                        } else {
+                            dataUrl = await readFileAsDataURL(file);
+                        }
+                        const localMeta = await extractLocalImageMetadata(file);
+                        if (!isCurrentDraft(session)) break;
+                        state.images.push(dataUrl);
+                        state.imageMeta.push({ original_name: file.name, local: true, compressed: true, ...localMeta });
+                        syncLocationFromImageMeta(localMeta, session);
+                        if (error.isNetworkError || !navigator.onLine) {
+                            state.apiAvailable = false;
+                            await updateConnectionBadge(false);
+                        }
+                        console.log('Upload API network unavailable, safely compressed and kept image in browser:', error.message);
+                    } finally {
+                        loaded++;
+                        if (isCurrentDraft(session)) {
+                            fill.style.width = `${(loaded/imageFiles.length*100)}%`;
+                            text.textContent = `已上传 ${loaded}/${imageFiles.length}`;
+                            renderPreview();
+                        }
                     }
-                    const localMeta = await extractLocalImageMetadata(file);
-                    state.images.push(dataUrl);
-                    state.imageMeta.push({ original_name: file.name, local: true, compressed: true, ...localMeta });
-                    syncLocationFromImageMeta(localMeta);
-                    if (error.isNetworkError || !navigator.onLine) {
-                        state.apiAvailable = false;
-                        await updateConnectionBadge(false);
-                    }
-                    console.log('Upload API network unavailable, safely compressed and kept image in browser:', error.message);
-                } finally {
-                    loaded++;
-                    fill.style.width = `${(loaded/imageFiles.length*100)}%`;
-                    text.textContent = `已上传 ${loaded}/${imageFiles.length}`;
+                }
+            } finally {
+                session.pendingUploads = Math.max(0, session.pendingUploads - 1);
+                if (isCurrentDraft(session)) {
+                    updateSaveButtonState();
                     renderPreview();
+                    if (session.pendingUploads === 0) {
+                        session.progressTimer = setTimeout(() => {
+                            if (isCurrentDraft(session) && session.pendingUploads === 0) progress.style.display = 'none';
+                        }, 1000);
+                    }
                 }
             }
-            setTimeout(() => progress.style.display = 'none', 1000);
         }
 
         function readFileAsDataURL(file) {
@@ -2466,7 +2617,7 @@
         function renderPreview() {
             document.getElementById('preview-grid').innerHTML = state.images.map((img,i) => `
                 <div class="preview-item">
-                    <img src="${escapeHtml(resolveAssetUrl(img))}">
+                    <img src="${escapeHtml(resolveAssetUrl(img, 'thumb'))}" loading="lazy" decoding="async">
                     <button class="preview-remove" onclick="removeImage(${i})">✕</button>
                     ${i===0 ? '<span class="preview-badge">封面</span>' : ''}
                 </div>`).join('');
@@ -2484,28 +2635,42 @@
 
         // ========== URL Upload ==========
         async function addImagesByUrl() {
+            const session = activeDraft;
+            if (session.saving) { toast('记录正在保存，请稍后再添加图片'); return; }
             const input = document.getElementById('url-input');
             const url = input.value.trim();
             if (!url) { toast('请输入图片链接'); return; }
             if (!url.startsWith('http://') && !url.startsWith('https://')) { toast('请输入有效的链接（以http://或https://开头）'); return; }
+            session.pendingUploads++;
+            updateSaveButtonState();
             try {
-                const result = await apiFetch('/api/validate-url', {
-                    method: 'POST',
-                    headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({ url })
-                });
-                if (result.valid === false) { toast(result.error || '图片链接不可用'); return; }
-            } catch (error) {
-                console.log('URL validation skipped:', error.message);
+                try {
+                    const result = await apiFetch('/api/validate-url', {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({ url })
+                    });
+                    if (result.valid === false) {
+                        if (isCurrentDraft(session)) toast(result.error || '图片链接不可用');
+                        return;
+                    }
+                } catch (error) {
+                    console.log('URL validation skipped:', error.message);
+                }
+                if (!isCurrentDraft(session)) return;
+                state.images.push(url);
+                state.imageMeta.push({ url, source: 'url' });
+                renderPreview();
+                input.value = '';
+                toast('图片已添加');
+            } finally {
+                session.pendingUploads = Math.max(0, session.pendingUploads - 1);
+                if (isCurrentDraft(session)) updateSaveButtonState();
             }
-            state.images.push(url);
-            state.imageMeta.push({ url, source: 'url' });
-            renderPreview();
-            input.value = '';
-            toast('图片已添加');
         }
 
         function addBatchUrls() {
+            if (activeDraft.saving) { toast('记录正在保存，请稍后再添加图片'); return; }
             const input = document.getElementById('batch-url-input');
             const text = input.value.trim();
             if (!text) { toast('请输入图片链接'); return; }
@@ -2520,63 +2685,150 @@
 
         // ========== Search ==========
         let searchTimeout;
-        function debounceSearch() { clearTimeout(searchTimeout); searchTimeout = setTimeout(searchLocation, 500); }
-        async function searchLocation() {
-            const query = document.getElementById('input-location').value.trim();
-            if (!query) return;
+        function hideLocationSuggestions() {
             const el = document.getElementById('search-results');
+            const input = document.getElementById('input-location');
+            if (el) { el.hidden = true; el.classList.remove('active'); el.innerHTML = ''; }
+            if (input) { input.setAttribute('aria-expanded', 'false'); input.removeAttribute('aria-activedescendant'); }
+            activeLocationOption = -1;
+            window._results = [];
+        }
+        function handleLocationInput() {
+            activeDraft.locationSource = 'manual';
+            activeDraft.locationVersion++;
+            window._lat = null;
+            window._lng = null;
+            searchSequence++;
+            hideLocationSuggestions();
+            debounceSearch();
+        }
+        function debounceSearch() {
+            clearTimeout(searchTimeout);
+            const session = activeDraft;
+            const query = document.getElementById('input-location').value.trim();
+            const sequence = ++searchSequence;
+            searchTimeout = setTimeout(() => searchLocation(session, sequence, query), 500);
+        }
+        function isFreshLocationSearch(session, sequence, query) {
+            return isCurrentDraft(session) && sequence === searchSequence
+                && document.getElementById('input-location').value.trim() === query;
+        }
+        function renderLocationSuggestions(results, session) {
+            if (!isCurrentDraft(session)) return;
+            const el = document.getElementById('search-results');
+            window._results = results;
+            activeLocationOption = -1;
+            el.innerHTML = results.map((item, i) => {
+                const title = item.formattedAddress || item.name || item.address || '未知地点';
+                const subtitle = item.formattedAddress
+                    ? [item.province, item.city, item.district].filter(Boolean).join(' ')
+                    : (item.address || '');
+                return `<div id="location-option-${session.id}-${i}" class="search-item" role="option" aria-selected="false" onmousedown="event.preventDefault()" onclick="selectLocation(${i})">${escapeHtml(title)}${subtitle ? `<br><small>${escapeHtml(subtitle)}</small>` : ''}</div>`;
+            }).join('');
+            el.hidden = false;
+            el.classList.add('active');
+            document.getElementById('input-location').setAttribute('aria-expanded', 'true');
+            document.getElementById('input-location').removeAttribute('aria-activedescendant');
+        }
+        function setActiveLocationOption(index) {
+            const options = [...document.querySelectorAll('#search-results .search-item')];
+            if (!options.length) return;
+            activeLocationOption = (index + options.length) % options.length;
+            options.forEach((option, i) => {
+                const selected = i === activeLocationOption;
+                option.classList.toggle('active', selected);
+                option.setAttribute('aria-selected', String(selected));
+            });
+            const active = options[activeLocationOption];
+            document.getElementById('input-location').setAttribute('aria-activedescendant', active.id);
+            active.scrollIntoView({ block: 'nearest' });
+        }
+        function handleLocationKeydown(event) {
+            const el = document.getElementById('search-results');
+            if (el.hidden) return;
+            if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+                event.preventDefault();
+                setActiveLocationOption(activeLocationOption + (event.key === 'ArrowDown' ? 1 : -1));
+            } else if (event.key === 'Enter' && activeLocationOption >= 0) {
+                event.preventDefault();
+                selectLocation(activeLocationOption);
+            }
+        }
+        async function searchLocation(session = activeDraft, sequence = searchSequence, query = document.getElementById('input-location').value.trim()) {
+            if (!isCurrentDraft(session)) return;
+            if (!query) { hideLocationSuggestions(); return; }
             const provider = getConfig().mapProvider || 'amap';
             if (provider === 'amap' && typeof AMap !== 'undefined') {
                 new AMap.Geocoder({city:'全国'}).getLocation(query, (status, result) => {
-                    if (status === 'complete' && result.geocodes.length) {
-                        el.classList.add('active');
-                        el.innerHTML = result.geocodes.map((item,i) => `<div class="search-item" onclick="selectLocation(${i})">${escapeHtml(item.formattedAddress)}<br><small>${escapeHtml(item.province || '')} ${escapeHtml(item.city || '')} ${escapeHtml(item.district || '')}</small></div>`).join('');
-                        window._results = result.geocodes;
-                    } else { el.classList.remove('active'); }
+                    if (!isFreshLocationSearch(session, sequence, query)) return;
+                    if (status === 'complete' && result.geocodes?.length) renderLocationSuggestions(result.geocodes, session);
+                    else hideLocationSuggestions();
                 });
                 return;
             }
 
             try {
                 const result = await apiFetch(`/api/search-poi?keywords=${encodeURIComponent(query)}`);
+                if (!isFreshLocationSearch(session, sequence, query)) return;
                 const pois = result.pois || [];
-                if (result.success && pois.length) {
-                    el.classList.add('active');
-                    el.innerHTML = pois.map((item,i) => `<div class="search-item" onclick="selectLocation(${i})">${escapeHtml(item.name)}<br><small>${escapeHtml(item.address || '')}</small></div>`).join('');
-                    window._results = pois;
-                } else {
-                    el.classList.remove('active');
-                }
+                if (result.success && pois.length) renderLocationSuggestions(pois, session);
+                else hideLocationSuggestions();
             } catch (error) {
-                el.classList.remove('active');
+                if (isFreshLocationSearch(session, sequence, query)) hideLocationSuggestions();
             }
         }
         function selectLocation(i) {
             const r = window._results[i];
-            document.getElementById('input-location').value = r.formattedAddress || [r.name, r.address].filter(Boolean).join(' - ');
-            document.getElementById('search-results').classList.remove('active');
-            window._lat = r.location?.lat ?? r.latitude ?? null;
-            window._lng = r.location?.lng ?? r.longitude ?? null;
+            if (!r) return;
+            const text = r.formattedAddress || [r.name, r.address].filter(Boolean).join(' - ');
+            setDraftLocation(text, r.location?.lat ?? r.latitude ?? null, r.location?.lng ?? r.longitude ?? null, 'selection');
+            searchSequence++;
+            clearTimeout(searchTimeout);
+            hideLocationSuggestions();
+        }
+
+        async function preserveRecordConflict(record, editingId, error) {
+            const localRecord = { ...record };
+            const idx = state.records.findIndex(r => r.id === localRecord.id);
+            if (idx >= 0) state.records.splice(idx, 1, localRecord);
+            else state.records.unshift(localRecord);
+            if (window.FootprintDB) {
+                await FootprintDB.saveRecord(localRecord);
+                const items = await FootprintDB.getAllOutbox();
+                const existing = items.find(item => item.recordId === localRecord.id
+                    && ['create', 'update'].includes(item.action)
+                    && (!item.ownerId || item.ownerId === currentOwnerId()));
+                await FootprintDB.addToOutbox({
+                    id: existing?.id,
+                    action: editingId ? 'update' : 'create',
+                    recordId: localRecord.id,
+                    payload: localRecord,
+                    status: 'failed',
+                    retryCount: existing?.retryCount || 0,
+                    lastError: error.message,
+                    conflict: error.data || { error: error.message }
+                });
+            }
+            persistLocalRecords();
+            await updateConnectionBadge(true);
         }
 
         // ========== Save ==========
         async function saveRecord() {
+            const session = activeDraft;
+            if (session.saving || state.savingRecord) return;
+            if (session.pendingUploads > 0) { toast('图片仍在上传，请等待全部完成后再保存'); return; }
             const title = document.getElementById('input-title').value.trim();
             if (!title) { toast('请输入标题'); return; }
             if (!state.images.length) { toast('请上传照片'); return; }
-            if (state.savingRecord) return;
+            session.saving = true;
             state.savingRecord = true;
-            const saveButton = document.getElementById('btn-save-record');
-            const saveLabel = saveButton?.textContent || '';
-            if (saveButton) {
-                saveButton.disabled = true;
-                saveButton.setAttribute('aria-busy', 'true');
-                saveButton.textContent = currentLang === 'en' ? 'Saving…' : '保存中…';
-            }
-            const imageGps = firstLocatedImageMeta();
-            const existingRecord = state.editingId ? state.records.find(r => r.id === state.editingId) : null;
+            updateSaveButtonState();
+            const editingId = state.editingId;
+            const imageGps = ['manual', 'selection'].includes(session.locationSource) ? null : firstLocatedImageMeta();
+            const existingRecord = editingId ? state.records.find(r => r.id === editingId) : null;
             const record = {
-                id: state.editingId || generateId(),
+                id: editingId || (session.recordId ||= generateId()),
                 mode: selectedRecordType,
                 is_couple: selectedRecordType === 'love',
                 title,
@@ -2589,26 +2841,33 @@
                 metadata: { images: [...state.imageMeta] },
                 createdAt: existingRecord?.createdAt || new Date().toISOString()
             };
+            if (editingId && session.baseRevision !== null) record.revision = session.baseRevision;
             if (selectedRecordType === 'food') {
                 record.rating = parseInt(document.getElementById('input-rating').value);
                 record.price = parseFloat(document.getElementById('input-price').value) || null;
             }
             try {
-                const saved = state.editingId
-                    ? await apiFetch(`/api/records/${state.editingId}`, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(record) })
+                const saved = editingId
+                    ? await apiFetch(`/api/records/${editingId}`, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(record) })
                     : await apiFetch('/api/records', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(record) });
                 const idx = state.records.findIndex(r => r.id === saved.id);
                 if (idx >= 0) state.records.splice(idx, 1, saved);
                 else state.records.unshift(saved);
+                session.recordId = saved.id;
+                session.baseRevision = saved.revision || session.baseRevision;
             } catch (error) {
                 if (error.status === 401) {
-                    toast('登录已失效，请重新登录');
+                    if (isCurrentDraft(session)) toast('登录已失效，请重新登录');
                     return;
                 }
-                // 仅当底层网络中断（无网络、连接被拒绝）时才允许进入本地离线与 Outbox
-                // 若服务端返回具体状态码（4xx 拒绝或 5xx 异常），向用户报错提示，绝不静默假装成功
+                if (error.status === 409) {
+                    await preserveRecordConflict(record, editingId, error);
+                    if (isCurrentDraft(session)) toast('云端版本已变化，草稿已保留，请在同步队列中处理冲突');
+                    return;
+                }
+                // 只有网络故障才进入本地离线队列，HTTP 错误必须如实提示。
                 if (error.status || (!error.isNetworkError && navigator.onLine)) {
-                    toast(`保存失败: ${error.message || '服务端异常 (' + error.status + ')'}`);
+                    if (isCurrentDraft(session)) toast(`保存失败: ${error.message || '服务端异常 (' + error.status + ')'}`);
                     return;
                 }
                 state.apiAvailable = false;
@@ -2619,30 +2878,30 @@
                 if (window.FootprintDB) {
                     await FootprintDB.saveRecord(record);
                     await FootprintDB.addToOutbox({
-                        action: state.editingId ? 'update' : 'create',
+                        action: editingId ? 'update' : 'create',
                         recordId: record.id,
                         payload: record
                     });
                 }
                 persistLocalRecords();
                 await updateConnectionBadge(false);
-                render(); closeModal('add');
-                toast('后端离线，已保存在本机离线同步队列');
+                if (isCurrentDraft(session)) {
+                    render(); closeModal('add');
+                    toast('后端离线，已保存在本机离线同步队列');
+                }
                 initMainMap();
-                window._lat = null; window._lng = null;
                 return;
             } finally {
-                state.savingRecord = false;
-                if (saveButton) {
-                    saveButton.disabled = false;
-                    saveButton.removeAttribute('aria-busy');
-                    saveButton.textContent = saveLabel;
+                session.saving = false;
+                if (isCurrentDraft(session)) {
+                    state.savingRecord = false;
+                    updateSaveButtonState();
                 }
             }
             persistLocalRecords();
-            render(); closeModal('add'); toast('保存成功');
+            render();
+            if (isCurrentDraft(session)) { closeModal('add'); toast('保存成功'); }
             initMainMap();
-            window._lat = null; window._lng = null;
         }
 
         async function copyRecordSummary(id) {
@@ -2768,7 +3027,15 @@
             }
             if (type === 'guide') { state.guideStep = 0; renderGuideStep(); }
             if (type === 'account') document.getElementById('account-error').style.display = 'none';
-            if (window.AppMotion) AppMotion.setDialogState(overlay, true, { dismiss: () => closeModal(type) });
+            if (window.AppMotion) AppMotion.setDialogState(overlay, true, { dismiss: () => {
+                if (type === 'add' && !document.getElementById('search-results').hidden) {
+                    searchSequence++;
+                    clearTimeout(searchTimeout);
+                    hideLocationSuggestions();
+                    return;
+                }
+                closeModal(type);
+            } });
             else overlay.classList.add('active');
         }
         function closeModal(type) {
@@ -2777,6 +3044,7 @@
             if (window.AppMotion) AppMotion.setDialogState(overlay, false);
             else overlay.classList.remove('active');
             if (type === 'add') {
+                resetDraftSession();
                 document.getElementById('input-title').value = '';
                 document.getElementById('input-desc').value = '';
                 document.getElementById('input-location').value = '';
@@ -3041,7 +3309,7 @@
                                         ${hasPhotos ? `
                                             <div class="timeline-gallery-row">
                                                 ${r.images.map((img, j) => `
-                                                    <img class="timeline-gallery-thumb" src="${escapeHtml(resolveAssetUrl(img))}" alt="${escapeHtml(r.title)} - ${j+1}" onerror="this.style.display='none'">
+                                                    <img class="timeline-gallery-thumb" src="${escapeHtml(resolveAssetUrl(img, 'thumb'))}" alt="${escapeHtml(r.title)} - ${j+1}" loading="lazy" decoding="async" onerror="this.style.display='none'">
                                                 `).join('')}
                                             </div>
                                             <div style="font-size:11px;color:var(--text-muted);margin-top:6px;">
@@ -3167,7 +3435,7 @@
                     `);
                     break;
                 case 'album':
-                    showFeatureModal('相册', `<div style="display:grid;grid-template-columns:repeat(3,1fr);gap:10px">${filtered.filter(r=>r.images?.length).flatMap(r=>r.images.map(img=>`<img src="${escapeHtml(resolveAssetUrl(img))}" style="width:100%;aspect-ratio:1;object-fit:cover;border-radius:10px">`)).join('')||'<p style="text-align:center;color:var(--text-muted);grid-column:3">暂无照片</p>'}</div>`);
+                    showFeatureModal('相册', `<div style="display:grid;grid-template-columns:repeat(3,1fr);gap:10px">${filtered.filter(r=>r.images?.length).flatMap(r=>r.images.map(img=>`<img src="${escapeHtml(resolveAssetUrl(img, 'thumb'))}" loading="lazy" decoding="async" style="width:100%;aspect-ratio:1;object-fit:cover;border-radius:10px">`)).join('')||'<p style="text-align:center;color:var(--text-muted);grid-column:3">暂无照片</p>'}</div>`);
                     break;
                 case 'plan':
                     const plans = JSON.parse(localStorage.getItem('travel_plans')||'[]');
@@ -3456,16 +3724,26 @@
             openModal('feature');
         }
 
-        function getLocatedRecords() {
-            return getFilteredRecords().filter(hasCoordinates);
+        function getLocatedRecords(filteredRecords = null) {
+            return (filteredRecords || getFilteredRecords()).filter(hasCoordinates);
         }
 
-        function initMainMap() {
+        let mainMapSearchTimer = null;
+        function scheduleMainMapSearchUpdate() {
+            clearTimeout(mainMapSearchTimer);
+            mainMapSearchTimer = setTimeout(() => {
+                const filteredRecords = getFilteredRecords();
+                initMainMap({ preserveView: true, fromSearch: true, filteredRecords });
+            }, 180);
+        }
+
+        function initMainMap(options = {}) {
+            if (!options.fromSearch) clearTimeout(mainMapSearchTimer);
             const el = document.getElementById('footprint-map');
             const emptyEl = document.getElementById('map-empty');
             if (!el) return;
 
-            const allLocated = getLocatedRecords();
+            const allLocated = getLocatedRecords(options.filteredRecords || null);
             // 高分筛选：评分 ≥4 的足迹才上图
             const located = window._mapHighScoreOnly
                 ? allLocated.filter(r => (r.rating || 0) >= 4)
@@ -3499,6 +3777,7 @@
                 el.style.display = 'none';
                 if (emptyEl) emptyEl.style.display = 'flex';
                 if (window.leafletCluster) window.leafletCluster.clearLayers();
+                window._leafletMapSignature = '';
                 return;
             }
             el.style.display = 'block';
@@ -3507,22 +3786,30 @@
             const provider = getConfig().mapProvider || 'amap';
 
             if (provider === 'baidu' && typeof BMap !== 'undefined') {
+                const previous = options.preserveView && window._mainVendorMapProvider === 'baidu' ? window._mainVendorMap : null;
+                const previousCenter = previous?.getCenter?.();
+                const previousZoom = previous?.getZoom?.();
                 const map = new BMap.Map('footprint-map');
+                window._mainVendorMap = map;
+                window._mainVendorMapProvider = 'baidu';
                 const points = located.map(r => new BMap.Point(r.longitude, r.latitude));
-                map.centerAndZoom(points[0], 5);
+                map.centerAndZoom(previousCenter || points[0], previousZoom || 5);
                 map.enableScrollWheelZoom(true);
                 points.forEach((point, i) => {
                     const marker = new BMap.Marker(point);
                     marker.addEventListener('click', () => viewRecord(located[i].id));
                     map.addOverlay(marker);
                 });
-                if (points.length > 1) map.setViewport(points);
+                if (!previousCenter && points.length > 1) map.setViewport(points);
                 return;
             }
 
             if (provider === 'tencent' && typeof TMap !== 'undefined') {
-                const center = new TMap.LatLng(located[0].latitude, located[0].longitude);
-                const map = new TMap.Map(el, { center, zoom: 5 });
+                const previous = options.preserveView && window._mainVendorMapProvider === 'tencent' ? window._mainVendorMap : null;
+                const center = previous?.getCenter?.() || new TMap.LatLng(located[0].latitude, located[0].longitude);
+                const map = new TMap.Map(el, { center, zoom: previous?.getZoom?.() || 5 });
+                window._mainVendorMap = map;
+                window._mainVendorMapProvider = 'tencent';
                 new TMap.MultiMarker({
                     map,
                     geometries: located.map((r, i) => ({
@@ -3535,17 +3822,20 @@
             }
 
             if (provider === 'bing' && window.Microsoft?.Maps) {
+                const previous = options.preserveView && window._mainVendorMapProvider === 'bing' ? window._mainVendorMap : null;
                 const map = new Microsoft.Maps.Map(el, {
-                    center: new Microsoft.Maps.Location(located[0].latitude, located[0].longitude),
-                    zoom: 5
+                    center: previous?.getCenter?.() || new Microsoft.Maps.Location(located[0].latitude, located[0].longitude),
+                    zoom: previous?.getZoom?.() || 5
                 });
+                window._mainVendorMap = map;
+                window._mainVendorMapProvider = 'bing';
                 const pins = located.map(r => {
                     const pin = new Microsoft.Maps.Pushpin(new Microsoft.Maps.Location(r.latitude, r.longitude), { title: r.title });
                     Microsoft.Maps.Events.addHandler(pin, 'click', () => viewRecord(r.id));
                     map.entities.push(pin);
                     return pin;
                 });
-                if (pins.length > 1) {
+                if (!previous && pins.length > 1) {
                     const bounds = Microsoft.Maps.LocationRect.fromLocations(pins.map(pin => pin.getLocation()));
                     map.setView({ bounds });
                 }
@@ -3553,11 +3843,16 @@
             }
 
             if (typeof AMap !== 'undefined') {
+                const previous = options.preserveView && window._mainVendorMapProvider === 'amap' ? window._mainVendorMap : null;
+                const previousCenter = previous?.getCenter?.();
+                const previousZoom = previous?.getZoom?.();
                 const map = new AMap.Map('footprint-map', {
-                    zoom: 5,
-                    center: [located[0].longitude, located[0].latitude],
+                    zoom: previousZoom || 5,
+                    center: previousCenter || [located[0].longitude, located[0].latitude],
                     mapStyle: 'amap://styles/normal'
                 });
+                window._mainVendorMap = map;
+                window._mainVendorMapProvider = 'amap';
                 const markers = located.map((r, i) => {
                     const marker = new AMap.Marker({
                         position: new AMap.LngLat(r.longitude, r.latitude),
@@ -3569,7 +3864,7 @@
                     marker.setMap(map);
                     return marker;
                 });
-                if (markers.length > 1) map.setFitView(markers);
+                if (!previous && markers.length > 1) map.setFitView(markers);
                 return;
             }
 
@@ -3577,6 +3872,8 @@
             if (typeof L !== 'undefined') {
                 let map = window.leafletMapInstance;
                 let cluster = window.leafletCluster;
+                const mapSignature = located.map(record => [record.id, record.latitude, record.longitude, record.mode, record.rating || 0].join(':')).join('|');
+                if (options.preserveView && map && window._leafletMapSignature === mapSignature) return;
 
                 if (!map) {
                     map = L.map(el, {
@@ -3610,6 +3907,10 @@
                         });
                         map.addLayer(cluster);
                         window.leafletCluster = cluster;
+                    } else {
+                        cluster = L.layerGroup();
+                        map.addLayer(cluster);
+                        window.leafletCluster = cluster;
                     }
                 } else {
                     if (cluster) cluster.clearLayers();
@@ -3637,13 +3938,13 @@
                     const marker = L.marker([r.latitude, r.longitude], { icon: customIcon });
                     marker.on('click', () => viewRecord(r.id));
                     if (cluster) cluster.addLayer(marker);
-                    else marker.addTo(map);
                     bounds.extend([r.latitude, r.longitude]);
                 });
 
-                if (located.length > 1 && bounds.isValid()) {
+                if (!options.preserveView && located.length > 1 && bounds.isValid()) {
                     map.fitBounds(bounds, { padding: [40, 40], maxZoom: 15 });
                 }
+                window._leafletMapSignature = mapSignature;
                 return;
             }
 
@@ -3799,6 +4100,9 @@
         function openEditModal(id) {
             const record = state.records.find(r => r.id === id);
             if (!record) return;
+            resetDraftSession();
+            activeDraft.recordId = id;
+            activeDraft.baseRevision = record.revision || 1;
 
             // 填充编辑表单
             document.getElementById('input-title').value = record.title;
@@ -3807,8 +4111,7 @@
             document.getElementById('input-date').value = record.date || '';
             if (record.rating) document.getElementById('input-rating').value = String(record.rating);
             if (record.price) document.getElementById('input-price').value = record.price;
-            window._lat = record.latitude ?? null;
-            window._lng = record.longitude ?? null;
+            setDraftLocation(record.location || '', record.latitude ?? null, record.longitude ?? null, 'record');
 
             // 设置图片
             state.images = [...(record.images || [])];
@@ -3973,7 +4276,7 @@
         }
 
         // ========== Start ==========
-        window.onload = async () => { await init(); };
+        document.addEventListener('DOMContentLoaded', async () => { await init(); }, { once: true });
     </script>
     <script src="features.js"></script>
 </body>

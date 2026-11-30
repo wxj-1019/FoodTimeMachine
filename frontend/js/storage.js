@@ -201,10 +201,11 @@ const FootprintDB = (() => {
             payload: mutation.payload || null,
             ownerId: mutation.ownerId || currentOwnerId(),
             createdAt: mutation.createdAt || new Date().toISOString(),
-            retryCount: 0,
-            status: 'pending', // 'pending' | 'failed'
-            lastError: null,
-            lastAttemptAt: null
+            retryCount: mutation.retryCount || 0,
+            status: mutation.status || 'pending', // 'pending' | 'failed'
+            lastError: mutation.lastError || null,
+            lastAttemptAt: mutation.lastAttemptAt || null,
+            conflict: mutation.conflict || null
         };
 
         const db = await openDB();
@@ -326,7 +327,8 @@ const FootprintDB = (() => {
     }
 
     async function getOutboxCount() {
-        const items = await getPendingOutbox();
+        // failed（尤其是版本冲突）仍是未解决修改，不能误报为已全部同步。
+        const items = await getAllOutbox();
         return items.length;
     }
 
@@ -341,6 +343,7 @@ const FootprintDB = (() => {
         const all = await getAllOutbox();
         const item = all.find(i => i.id === id);
         if (item) {
+            if (item.conflict) return item;
             item.status = 'pending';
             item.retryCount = 0;
             item.lastError = null;
@@ -352,7 +355,7 @@ const FootprintDB = (() => {
 
     async function retryAllFailed() {
         const all = await getAllOutbox();
-        const failedItems = all.filter(i => i.status === 'failed');
+        const failedItems = all.filter(i => i.status === 'failed' && !i.conflict);
         for (const item of failedItems) {
             item.status = 'pending';
             item.retryCount = 0;
@@ -579,6 +582,10 @@ const SyncEngine = (() => {
                     successCount++;
                 } catch (err) {
                     console.warn(`[SyncEngine] 同步项目 ${item.id} 失败:`, err.message);
+
+                    if (err.status === 409) {
+                        item.conflict = err.data || { error: err.message };
+                    }
 
                     // 幂等处理：如果云端返回 404 且操作是删除，说明云端已经不存在该记录，安全视为同步完成并从队列移除
                     if (err.status === 404 && (item.action === 'delete' || item.action === 'delete_expense')) {

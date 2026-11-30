@@ -834,6 +834,14 @@ def test_local_upload_and_stored_content_are_not_executed(live_server, browser):
         saved = _api_json(f"{api}/records", auth)[1]
         record = next(r for r in saved if r["title"] == "本地上传记录")
         assert record["images"] and record["images"][0].startswith("/uploads/")
+        card = page.locator(f'#photo-grid [data-record-id="{record["id"]}"]')
+        page.wait_for_selector(f'#photo-grid [data-record-id="{record["id"]}"] img')
+        card_src = card.locator("img").first.get_attribute("src")
+        assert "variant=thumb" in card_src and "token=" in card_src
+        card.click()
+        page.wait_for_selector("#modal-feature.active")
+        detail_src = page.locator("#feature-modal-body img").first.get_attribute("src")
+        assert "variant=thumb" not in detail_src and "token=" in detail_src
 
         # 2) 恶意记录标题：后台表格按文本渲染，不执行
         _api_json(f"{api}/records/import", auth, "POST", {"records": [{
@@ -900,3 +908,545 @@ def test_record_summary_copy_with_clipboard_permission(live_server, browser):
         copied = page.evaluate("navigator.clipboard.readText()")
         assert copied.startswith(title), (title, copied)
         assert "\n" in copied
+
+
+def test_save_waits_for_all_draft_uploads(live_server, browser):
+    """第二张图未返回时不能直接保存；整批完成后照片和元数据按顺序提交。"""
+    png = base64.b64decode(
+        'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==')
+    with browser.new_context(viewport={"width": 1280, "height": 900}, reduced_motion="reduce",
+                             service_workers="block") as context:
+        page = context.new_page()
+        page.goto(f"{live_server}/")
+        page.wait_for_selector("#photo-grid .photo-card")
+        _register_through_ui(page, f"draft_{int(time.time() * 1000)}", "draftpass123")
+        page.locator(".hero-actions .btn-primary").click()
+        page.wait_for_selector("#modal-add.active")
+        page.evaluate("""() => {
+            const realFetch = window.fetch;
+            window.__recordPosts = [];
+            let uploadCount = 0;
+            window.fetch = async (input, options = {}) => {
+                const url = String(input);
+                if (url.includes('/api/upload')) {
+                    const index = ++uploadCount;
+                    if (index === 2) await new Promise(resolve => { window.__releaseSecondUpload = resolve; });
+                    return new Response(JSON.stringify({
+                        url: `/uploads/draft-${index}.png`, filename: `draft-${index}.png`
+                    }), {status: 200, headers: {'Content-Type': 'application/json'}});
+                }
+                if (url.includes('/api/records') && options.method === 'POST') {
+                    window.__recordPosts.push(JSON.parse(options.body));
+                }
+                return realFetch(input, options);
+            };
+        }""")
+        page.fill("#input-title", "完整多图记录")
+        page.set_input_files("#file-input", files=[
+            {"name": "one.png", "mimeType": "image/png", "buffer": png},
+            {"name": "two.png", "mimeType": "image/png", "buffer": png},
+        ])
+        page.wait_for_function("state.images.length === 1 && activeDraft.pendingUploads === 1")
+        assert page.locator("#btn-save-record").is_disabled()
+        page.evaluate("saveRecord()")
+        assert page.evaluate("window.__recordPosts.length") == 0
+
+        page.evaluate("window.__releaseSecondUpload()")
+        page.wait_for_function("state.images.length === 2 && activeDraft.pendingUploads === 0")
+        assert page.locator("#btn-save-record").is_enabled()
+        page.locator("#btn-save-record").click()
+        page.wait_for_selector("#modal-add", state="hidden")
+        posts = page.evaluate("window.__recordPosts")
+        assert len(posts) == 1
+        assert posts[0]["images"] == ["/uploads/draft-1.png", "/uploads/draft-2.png"]
+        assert [item["filename"] for item in posts[0]["metadata"]["images"]] == [
+            "draft-1.png", "draft-2.png"]
+
+
+def test_late_upload_cannot_pollute_reopened_edit_draft(live_server, browser):
+    """关闭新增后返回的旧上传，不得修改随后打开的记录、位置或进度。"""
+    png = base64.b64decode(
+        'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==')
+    with browser.new_context(viewport={"width": 1280, "height": 900}, reduced_motion="reduce",
+                             service_workers="block") as context:
+        page = context.new_page()
+        page.goto(f"{live_server}/")
+        page.wait_for_selector("#photo-grid .photo-card")
+        page.locator(".hero-actions .btn-primary").click()
+        page.wait_for_selector("#modal-add.active")
+        page.evaluate("""() => {
+            const realFetch = window.fetch;
+            window.__oldDraft = activeDraft;
+            window.fetch = async (input, options = {}) => {
+                if (String(input).includes('/api/upload')) {
+                    await new Promise(resolve => { window.__releaseOldUpload = resolve; });
+                    return new Response(JSON.stringify({
+                        url: '/uploads/stale-old-draft.png', filename: 'stale-old-draft.png',
+                        latitude: 1, longitude: 2, date_taken: '2001-01-01'
+                    }), {status: 200, headers: {'Content-Type': 'application/json'}});
+                }
+                return realFetch(input, options);
+            };
+        }""")
+        page.set_input_files("#file-input", files={"name": "old.png", "mimeType": "image/png", "buffer": png})
+        page.wait_for_function("activeDraft.pendingUploads === 1")
+        page.locator("#btn-cancel-add").click()
+        page.locator("#photo-grid .photo-card").first.click()
+        page.wait_for_selector("#modal-feature.active")
+        page.get_by_role("button", name="编辑", exact=True).click()
+        page.wait_for_selector("#modal-add.active")
+        before = page.evaluate("""() => ({
+            images: [...state.images], metadata: [...state.imageMeta],
+            title: document.getElementById('input-title').value,
+            location: document.getElementById('input-location').value,
+            date: document.getElementById('input-date').value,
+            latitude: window._lat, longitude: window._lng,
+        })""")
+        page.evaluate("window.__releaseOldUpload()")
+        page.wait_for_function("window.__oldDraft.pendingUploads === 0")
+        after = page.evaluate("""() => ({
+            images: [...state.images], metadata: [...state.imageMeta],
+            title: document.getElementById('input-title').value,
+            location: document.getElementById('input-location').value,
+            date: document.getElementById('input-date').value,
+            latitude: window._lat, longitude: window._lng,
+        })""")
+        assert after == before
+        assert "stale-old-draft" not in page.locator("#preview-grid").inner_html()
+        assert page.locator("#upload-progress").is_hidden()
+
+
+def test_location_keyboard_selection_and_manual_coordinate_invalidation(live_server, browser):
+    """候选可键盘选择；手动改址后保存空坐标而不是旧 POI/EXIF 坐标。"""
+    with browser.new_context(viewport={"width": 1280, "height": 900}, reduced_motion="reduce",
+                             service_workers="block") as context:
+        page = context.new_page()
+        page.goto(f"{live_server}/")
+        page.wait_for_selector("#photo-grid .photo-card")
+        page.locator(".hero-actions .btn-primary").click()
+        page.wait_for_selector("#modal-add.active")
+        page.evaluate("""() => {
+            saveConfig({...getConfig(), mapProvider: 'tencent'});
+            const realFetch = window.fetch;
+            window.__savedBodies = [];
+            window.fetch = async (input, options = {}) => {
+                const url = String(input);
+                if (url.includes('/api/search-poi')) {
+                    return new Response(JSON.stringify({success: true, pois: [
+                        {name: '西湖', address: '杭州', latitude: 30.24, longitude: 120.15},
+                        {name: '西湖文化广场', address: '杭州', latitude: 30.28, longitude: 120.16},
+                    ]}), {status: 200, headers: {'Content-Type': 'application/json'}});
+                }
+                if (url.includes('/api/records') && options.method === 'POST') {
+                    const body = JSON.parse(options.body);
+                    window.__savedBodies.push(body);
+                    return new Response(JSON.stringify(body), {status: 201, headers: {'Content-Type': 'application/json'}});
+                }
+                return realFetch(input, options);
+            };
+        }""")
+        page.fill("#input-location", "西湖")
+        page.wait_for_selector("#search-results .search-item:nth-child(2)")
+        page.keyboard.press("Escape")
+        assert page.locator("#search-results").is_hidden()
+        assert page.locator("#modal-add").is_visible()
+
+        page.evaluate("searchLocation()")
+        page.wait_for_selector("#search-results .search-item:nth-child(2)")
+        page.locator("#input-location").focus()
+        page.keyboard.press("ArrowDown")
+        page.keyboard.press("ArrowDown")
+        assert page.locator("#search-results [aria-selected='true']").count() == 1
+        page.keyboard.press("Enter")
+        assert page.locator("#input-location").input_value() == "西湖文化广场 - 杭州"
+        assert page.evaluate("[window._lat, window._lng]") == [30.28, 120.16]
+
+        page.fill("#input-location", "手动修改后的地址")
+        assert page.evaluate("[window._lat, window._lng]") == [None, None]
+        assert page.evaluate("activeDraft.locationSource") == "manual"
+        assert page.locator("#search-results").is_hidden()
+        page.fill("#input-title", "坐标一致性测试")
+        page.evaluate("state.images = ['data:image/png;base64,AAAA']; state.imageMeta = [{latitude: 30.28, longitude: 120.16}];")
+        page.locator("#btn-save-record").click()
+        page.wait_for_selector("#modal-add", state="hidden")
+        saved = page.evaluate("window.__savedBodies[0]")
+        assert saved["location"] == "手动修改后的地址"
+        assert saved["latitude"] is None and saved["longitude"] is None
+
+
+def test_stale_geocoding_results_are_ignored(live_server, browser):
+    """旧搜索及旧逆地理解码不得覆盖新输入；formatted_address 可用于当前草稿。"""
+    with browser.new_context(viewport={"width": 1280, "height": 900}, reduced_motion="reduce",
+                             service_workers="block") as context:
+        page = context.new_page()
+        page.goto(f"{live_server}/")
+        page.wait_for_selector("#photo-grid .photo-card")
+        page.locator(".hero-actions .btn-primary").click()
+        page.wait_for_selector("#modal-add.active")
+        page.evaluate("""() => {
+            saveConfig({...getConfig(), mapProvider: 'tencent'});
+            const realFetch = window.fetch;
+            window.__holdReverse = false;
+            window.fetch = async (input, options = {}) => {
+                const url = String(input);
+                if (url.includes('/api/search-poi')) {
+                    const query = new URL(url, location.origin).searchParams.get('keywords');
+                    if (query === '旧查询') {
+                        window.__oldSearchStarted = true;
+                        await new Promise(resolve => { window.__releaseOldSearch = resolve; });
+                        window.__oldSearchFinished = true;
+                    }
+                    const poi = query === '新查询'
+                        ? {name: '新地点', address: '新城市', latitude: 1, longitude: 2}
+                        : {name: '旧地点', address: '旧城市', latitude: 3, longitude: 4};
+                    return new Response(JSON.stringify({success: true, pois: [poi]}),
+                        {status: 200, headers: {'Content-Type': 'application/json'}});
+                }
+                if (url.includes('/api/reverse-geocode')) {
+                    window.__reverseStarted = true;
+                    if (window.__holdReverse) {
+                        await new Promise(resolve => { window.__releaseReverse = resolve; });
+                        window.__reverseFinished = true;
+                    }
+                    return new Response(JSON.stringify({success: true, formatted_address: '上海 · 外滩'}),
+                        {status: 200, headers: {'Content-Type': 'application/json'}});
+                }
+                return realFetch(input, options);
+            };
+        }""")
+        page.fill("#input-location", "旧查询")
+        page.wait_for_function("window.__oldSearchStarted")
+        page.fill("#input-location", "新查询")
+        page.wait_for_function("document.getElementById('search-results').textContent.includes('新地点')")
+        page.evaluate("window.__releaseOldSearch()")
+        page.wait_for_function("window.__oldSearchFinished")
+        page.evaluate("() => new Promise(resolve => requestAnimationFrame(resolve))")
+        assert "旧地点" not in page.locator("#search-results").inner_text()
+        assert "新地点" in page.locator("#search-results").inner_text()
+
+        page.evaluate("""() => {
+            window.__holdReverse = true;
+            hideLocationSuggestions();
+            setDraftLocation('', null, null, 'empty');
+            syncLocationFromImageMeta({latitude: 31.23, longitude: 121.47});
+        }""")
+        page.wait_for_function("window.__reverseStarted")
+        page.fill("#input-location", "用户手动地址")
+        page.evaluate("window.__releaseReverse()")
+        page.wait_for_function("window.__reverseFinished")
+        page.evaluate("() => new Promise(resolve => requestAnimationFrame(resolve))")
+        assert page.locator("#input-location").input_value() == "用户手动地址"
+        assert page.evaluate("[window._lat, window._lng]") == [None, None]
+        assert page.locator("#input-title").input_value() == ""
+
+        page.evaluate("""() => {
+            window.__holdReverse = false;
+            hideLocationSuggestions();
+            setDraftLocation('', null, null, 'empty');
+            syncLocationFromImageMeta({latitude: 31.23, longitude: 121.47});
+        }""")
+        page.wait_for_function("document.getElementById('input-location').value === '上海 · 外滩'")
+        assert page.evaluate("[window._lat, window._lng]") == [31.23, 121.47]
+        assert "外滩" in page.locator("#input-title").input_value()
+
+
+def test_late_save_does_not_close_reopened_draft(live_server, browser):
+    """旧保存请求完成时，仍保留后来打开的草稿及其上传内容。"""
+    with browser.new_context(viewport={"width": 1280, "height": 900}, reduced_motion="reduce",
+                             service_workers="block") as context:
+        page = context.new_page()
+        page.goto(f"{live_server}/")
+        page.wait_for_selector("#photo-grid .photo-card")
+        page.locator(".hero-actions .btn-primary").click()
+        page.wait_for_selector("#modal-add.active")
+        page.evaluate("""() => {
+            const realFetch = window.fetch;
+            window.__savingDraft = activeDraft;
+            window.fetch = async (input, options = {}) => {
+                if (String(input).includes('/api/records') && options.method === 'POST') {
+                    await new Promise(resolve => { window.__releaseOldSave = resolve; });
+                    const body = JSON.parse(options.body);
+                    return new Response(JSON.stringify(body),
+                        {status: 201, headers: {'Content-Type': 'application/json'}});
+                }
+                return realFetch(input, options);
+            };
+        }""")
+        page.fill("#input-title", "旧保存请求")
+        page.evaluate("state.images = ['data:image/png;base64,AAAA']; state.imageMeta = [];")
+        page.locator("#btn-save-record").click()
+        page.wait_for_function("window.__releaseOldSave && window.__savingDraft.saving")
+        page.locator("#btn-cancel-add").click()
+        page.locator(".hero-actions .btn-primary").click()
+        page.wait_for_selector("#modal-add.active")
+        page.fill("#input-title", "不能丢失的新草稿")
+        page.evaluate("state.images = ['data:image/png;base64,BBBB']; state.imageMeta = [];")
+
+        page.evaluate("window.__releaseOldSave()")
+        page.wait_for_function("window.__savingDraft.saving === false")
+        assert page.locator("#modal-add").is_visible()
+        assert page.locator("#input-title").input_value() == "不能丢失的新草稿"
+        assert page.evaluate("state.images") == ["data:image/png;base64,BBBB"]
+        assert page.locator("#btn-save-record").is_enabled()
+
+
+def test_online_conflict_preserves_draft_and_rebases_local_choice(live_server, browser):
+    """在线 409 保留草稿和本地记录；保留本地时按最新 revision 提交。"""
+    with browser.new_context(viewport={"width": 1280, "height": 900}, reduced_motion="reduce",
+                             service_workers="block") as context:
+        page = context.new_page()
+        page.goto(f"{live_server}/")
+        page.wait_for_selector("#photo-grid .photo-card")
+        token = _register_through_ui(page, f"conflict_{int(time.time() * 1000)}", "conflictpass123")
+        record_id = "conflict_e2e_001"
+        status, original = _api_json(f"{live_server}/api/records", {"Authorization": f"Bearer {token}"}, "POST", {
+            "id": record_id, "mode": "travel", "title": "云端原始版本",
+            "images": ["/assets/demo/xian-city-wall.webp"], "revision": 1,
+        })
+        assert status == 201
+        page.evaluate("""async (id) => { await loadRecords(); openEditModal(id); }""", record_id)
+        page.wait_for_selector("#modal-add.active")
+        page.evaluate("""(cloud) => {
+            window.__cloudRecord = {...cloud, title: '云端已更新', revision: 2};
+            window.__putBodies = [];
+            const realFetch = window.fetch;
+            window.fetch = async (input, options = {}) => {
+                const url = String(input);
+                if (url.includes(`/api/records/${cloud.id}`)) {
+                    if (options.method === 'PUT') {
+                        const body = JSON.parse(options.body);
+                        window.__putBodies.push(body);
+                        if (body.revision === 1) {
+                            return new Response(JSON.stringify({
+                                error: '记录版本冲突', code: 409, current_revision: 2,
+                                current_record: window.__cloudRecord,
+                            }), {status: 409, headers: {'Content-Type': 'application/json'}});
+                        }
+                        return new Response(JSON.stringify({
+                            ...window.__cloudRecord, ...body, revision: 3,
+                        }), {status: 200, headers: {'Content-Type': 'application/json'}});
+                    }
+                    return new Response(JSON.stringify(window.__cloudRecord),
+                        {status: 200, headers: {'Content-Type': 'application/json'}});
+                }
+                return realFetch(input, options);
+            };
+        }""", original)
+        page.fill("#input-title", "我的离线修改")
+        page.locator("#btn-save-record").click()
+        page.wait_for_function("""() => FootprintDB.getAllOutbox().then(items =>
+            items.some(item => item.status === 'failed' && item.conflict?.current_revision === 2))""")
+        assert page.locator("#modal-add").is_visible()
+        assert page.locator("#input-title").input_value() == "我的离线修改"
+        stored = page.evaluate("FootprintDB.getRecords().then(records => records.find(r => r.id === 'conflict_e2e_001'))")
+        assert stored["title"] == "我的离线修改"
+
+        page.locator("#btn-cancel-add").click()
+        page.evaluate("showOutboxManagerModal()")
+        page.get_by_role("button", name="解决冲突", exact=True).click()
+        page.wait_for_function("document.getElementById('feature-modal-title').textContent === '记录版本冲突'")
+        assert "我的离线修改" in page.locator("#modal-feature").inner_text()
+        assert "云端已更新" in page.locator("#modal-feature").inner_text()
+        page.get_by_role("button", name="保留我的修改", exact=True).click()
+        page.wait_for_selector("#modal-feature", state="hidden")
+        assert page.evaluate("FootprintDB.getOutboxCount()") == 0
+        assert page.evaluate("state.records.find(r => r.id === 'conflict_e2e_001').revision") == 3
+        assert page.evaluate("state.records.find(r => r.id === 'conflict_e2e_001').title") == "我的离线修改"
+        assert [body["revision"] for body in page.evaluate("window.__putBodies")] == [1, 2]
+
+
+def test_background_conflict_skips_retry_and_can_use_cloud(live_server, browser):
+    """后台 409 进入失败冲突，全部重试不绕过它；可显式采用云端版本。"""
+    with browser.new_context(viewport={"width": 1280, "height": 900}, reduced_motion="reduce",
+                             service_workers="block") as context:
+        page = context.new_page()
+        page.goto(f"{live_server}/")
+        page.wait_for_selector("#photo-grid .photo-card")
+        _register_through_ui(page, f"bgconflict_{int(time.time() * 1000)}", "conflictpass123")
+        page.evaluate("""async () => {
+            const local = {id: 'bg_conflict_001', mode: 'travel', title: '本地版本', images: [], revision: 1};
+            window.__cloudRecord = {...local, title: '云端最新版本', revision: 2};
+            state.records = [local];
+            await FootprintDB.saveRecord(local);
+            await FootprintDB.addToOutbox({action: 'update', recordId: local.id, payload: local});
+            const realFetch = window.fetch;
+            window.fetch = async (input, options = {}) => {
+                if (String(input).includes(`/api/records/${local.id}`)) {
+                    if (options.method === 'PUT') {
+                        return new Response(JSON.stringify({
+                            error: '记录版本冲突', code: 409, current_revision: 2,
+                            current_record: window.__cloudRecord,
+                        }), {status: 409, headers: {'Content-Type': 'application/json'}});
+                    }
+                    return new Response(JSON.stringify(window.__cloudRecord),
+                        {status: 200, headers: {'Content-Type': 'application/json'}});
+                }
+                return realFetch(input, options);
+            };
+        }""")
+        result = page.evaluate("SyncEngine.flushOutbox(apiFetch)")
+        assert result["remaining"] == 1, (result, page.evaluate("FootprintDB.getAllOutbox()"))
+        item = page.evaluate("FootprintDB.getAllOutbox().then(items => items[0])")
+        assert item["status"] == "failed" and item["conflict"]["current_revision"] == 2
+        assert page.evaluate("FootprintDB.retryAllFailed()") == 0
+        assert page.evaluate("FootprintDB.getAllOutbox().then(items => items[0].status)") == "failed"
+
+        page.evaluate("showOutboxManagerModal()")
+        page.get_by_role("button", name="解决冲突", exact=True).click()
+        page.get_by_role("button", name="使用云端版本", exact=True).click()
+        page.wait_for_selector("#modal-feature", state="hidden")
+        assert page.evaluate("FootprintDB.getOutboxCount()") == 0
+        assert page.evaluate("state.records.find(r => r.id === 'bg_conflict_001').title") == "云端最新版本"
+
+
+def test_late_conflict_does_not_close_reopened_draft(live_server, browser):
+    """旧编辑请求的迟到 409 仍保存冲突，但不能清空后来打开的新草稿。"""
+    with browser.new_context(viewport={"width": 1280, "height": 900}, reduced_motion="reduce",
+                             service_workers="block") as context:
+        page = context.new_page()
+        page.goto(f"{live_server}/")
+        page.wait_for_selector("#photo-grid .photo-card")
+        page.evaluate("""() => {
+            const record = {id: 'late_conflict_001', mode: 'travel', title: '旧记录', images: ['old.png'], revision: 1};
+            state.records = [record];
+            openEditModal(record.id);
+            window.__savingDraft = activeDraft;
+            const realFetch = window.fetch;
+            window.fetch = async (input, options = {}) => {
+                if (String(input).includes(`/api/records/${record.id}`) && options.method === 'PUT') {
+                    await new Promise(resolve => { window.__releaseConflict = resolve; });
+                    return new Response(JSON.stringify({
+                        error: '记录版本冲突', code: 409, current_revision: 2,
+                        current_record: {...record, title: '云端版本', revision: 2},
+                    }), {status: 409, headers: {'Content-Type': 'application/json'}});
+                }
+                return realFetch(input, options);
+            };
+        }""")
+        page.fill("#input-title", "旧草稿的本地修改")
+        page.locator("#btn-save-record").click()
+        page.wait_for_function("window.__releaseConflict && window.__savingDraft.saving")
+        page.locator("#btn-cancel-add").click()
+        page.locator(".hero-actions .btn-primary").click()
+        page.fill("#input-title", "不能受影响的新草稿")
+        page.evaluate("state.images = ['new.png']; state.imageMeta = [];")
+        page.evaluate("window.__releaseConflict()")
+        page.wait_for_function("""() => !window.__savingDraft.saving && FootprintDB.getAllOutbox().then(items =>
+            items.some(item => item.recordId === 'late_conflict_001' && item.conflict))""")
+        assert page.locator("#modal-add").is_visible()
+        assert page.locator("#input-title").input_value() == "不能受影响的新草稿"
+        assert page.evaluate("state.images") == ["new.png"]
+
+
+def test_optional_script_download_does_not_block_skeleton(live_server):
+    """可选脚本仍在下载时，首屏骨架必须已经完成解析。"""
+    import asyncio
+    from playwright.async_api import async_playwright
+
+    async def run():
+        async with async_playwright() as p:
+            browser = await p.chromium.launch(headless=True)
+            context = await browser.new_context(service_workers="block", reduced_motion="reduce")
+            page = await context.new_page()
+            release = asyncio.Event()
+
+            async def hold_optional(route):
+                await release.wait()
+                await route.continue_()
+
+            await page.route("**/js/food-wheel.js", hold_optional)
+            try:
+                await page.goto(f"{live_server}/", wait_until="commit")
+                await page.wait_for_selector("#photo-grid .skeleton-card", timeout=4000)
+                assert await page.locator("#photo-grid .skeleton-card").count() == 6
+                assert await page.locator("script[src='js/food-wheel.js']").get_attribute("defer") is not None
+            finally:
+                release.set()
+            await page.wait_for_selector("#photo-grid .photo-card")
+            assert await page.locator("#photo-grid .skeleton-card").count() == 0
+            await context.close()
+            await browser.close()
+
+    errors = []
+
+    def run_in_isolated_loop():
+        try:
+            asyncio.run(run())
+        except BaseException as exc:
+            errors.append(exc)
+
+    worker = threading.Thread(target=run_in_isolated_loop)
+    worker.start()
+    worker.join()
+    if errors:
+        raise errors[0]
+
+
+def test_search_preserves_map_view_and_hero_node(live_server, browser):
+    """搜索合并地图更新且不重置视野；相同 Hero 不重复重建。"""
+    with browser.new_context(viewport={"width": 1280, "height": 900}, reduced_motion="reduce",
+                             service_workers="block") as context:
+        page = context.new_page()
+        page.goto(f"{live_server}/")
+        page.wait_for_selector("#photo-grid .photo-card")
+        page.evaluate("setMapCollapsed(false); initMainMap();")
+        page.wait_for_function("window.leafletMapInstance")
+        page.evaluate("""() => {
+            const map = window.leafletMapInstance;
+            map.setView([31.2, 121.5], 12);
+            map.invalidateSize();
+            window.__mapViewBefore = {center: [map.getCenter().lat, map.getCenter().lng], zoom: map.getZoom()};
+            window.__mapFitCount = 0;
+            const originalFit = map.fitBounds.bind(map);
+            map.fitBounds = (...args) => { window.__mapFitCount++; return originalFit(...args); };
+            window.__heroButton = document.querySelector('#hero-spotlight button');
+        }""")
+        page.fill("#record-search", "西")
+        page.wait_for_timeout(350)
+        view = page.evaluate("""() => ({
+            center: [window.leafletMapInstance.getCenter().lat, window.leafletMapInstance.getCenter().lng],
+            zoom: window.leafletMapInstance.getZoom(), fits: window.__mapFitCount,
+            sameHero: window.__heroButton === document.querySelector('#hero-spotlight button'),
+        })""")
+        assert view["center"] == page.evaluate("window.__mapViewBefore.center")
+        assert view["zoom"] == 12
+        assert view["fits"] == 0
+        assert view["sameHero"] is True
+
+
+def test_share_list_uses_thumbnails_and_gallery_uses_original(live_server, browser):
+    """分享列表只取缩略图并保留 mt，打开画廊后才请求原始媒体。"""
+    png = base64.b64decode(
+        'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==')
+    with browser.new_context(viewport={"width": 390, "height": 844}, reduced_motion="reduce",
+                             service_workers="block") as context:
+        page = context.new_page()
+        media_requests = []
+
+        def serve_media(route):
+            media_requests.append(route.request.url)
+            route.fulfill(status=200, content_type="image/png", body=png)
+
+        images = [
+            "/api/share/visual-token/media/photo-1.jpg?mt=signed-token",
+            "/api/share/visual-token/media/photo-2.jpg?mt=signed-token",
+        ]
+        page.route("**/api/share/visual-token", lambda route: route.fulfill(
+            status=200, content_type="application/json", body=json.dumps({
+                "owner_name": "测试好友", "mode_filter": "all", "high_score_only": False,
+                "records": [{"id": "r1", "mode": "food", "title": "分享照片", "images": images}],
+            })))
+        page.route("**/api/share/visual-token/media/*", serve_media)
+        page.goto(f"{live_server}/share.html?token=visual-token")
+        page.wait_for_selector(".share-card", state="visible")
+        list_sources = page.locator(".share-card img").evaluate_all("imgs => imgs.map(img => img.src)")
+        assert list_sources
+        assert all("variant=thumb" in url and "mt=signed-token" in url for url in list_sources)
+        assert page.locator(".share-card img").evaluate_all("imgs => imgs.every(img => img.loading === 'lazy')")
+        assert media_requests and all("variant=thumb" in url for url in media_requests)
+        before_gallery = len(media_requests)
+        page.locator(".share-cover").click()
+        page.wait_for_function(f"document.getElementById('gallery-image').src.includes('photo-1.jpg')")
+        assert len(media_requests) > before_gallery
+        latest = media_requests[-1]
+        assert "variant=thumb" not in latest and "mt=signed-token" in latest

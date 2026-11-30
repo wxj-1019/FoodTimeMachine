@@ -153,7 +153,7 @@ def test_share_not_found(client):
 
 # ────────────────── 媒体代理 ──────────────────
 
-def test_share_media_proxy(client, auth_header):
+def test_share_media_proxy(client, auth_header, monkeypatch):
     # 上传一张真实图片并挂到记录
     filename = 'share_test_img.png'
     with open(os.path.join(helpers_module.UPLOAD_FOLDER, filename), 'wb') as f:
@@ -168,10 +168,30 @@ def test_share_media_proxy(client, auth_header):
     data = json.loads(_fetch_share(client, token).data)
     assert data['records'][0]['images'] == [f'/api/share/{token}/media/{filename}']
 
+    # 单张媒体校验走存储层成员查询，不能再次调用 _filtered_records 重建相册。
+    from backend.routes import share as share_route
+    store = helpers_module.get_record_store()
+    owner_id = store.get_share_link(token)['owner_id']
+    membership_calls = []
+    real_membership = store.share_contains_media
+
+    def tracked_membership(*args, **kwargs):
+        membership_calls.append((args, kwargs))
+        return real_membership(*args, **kwargs)
+
+    def fail_filtered_records(link):
+        raise AssertionError('share media must not rebuild the album')
+
+    monkeypatch.setattr(store, 'share_contains_media', tracked_membership)
+    monkeypatch.setattr(share_route, '_filtered_records', fail_filtered_records)
+
     # 代理可正常输出被引用的图片
     resp = client.get(f'/api/share/{token}/media/{filename}')
     assert resp.status_code == 200
     assert resp.data == PNG_1PX
+    assert membership_calls[0] == (
+        (owner_id, filename), {'mode': 'food', 'high_score_only': False},
+    )
 
     # 未被引用的文件（即使存在于 uploads）拒绝访问 —— 防越权遍历
     secret = 'someone_else_secret.png'
@@ -251,3 +271,50 @@ def test_share_media_password_uses_signed_token(client, auth_header):
     brief = json.loads(_fetch_share(client, brief_token, 'share9527').data)
     assert brief['media_expires_at'] == soon
     assert client.get(brief['records'][0]['images'][0]).status_code == 200
+
+
+def test_share_thumbnail_requires_mt_rejects_traversal_and_keeps_full_original(client, auth_header):
+    import io
+    from PIL import Image
+
+    filename = 'share_thumb.jpg'
+    original_path = os.path.join(helpers_module.UPLOAD_FOLDER, filename)
+    source = Image.new('RGB', (1200, 600), (30, 120, 200))
+    source.save(original_path, format='JPEG', quality=95)
+    with open(original_path, 'rb') as original_file:
+        original_bytes = original_file.read()
+    _create_record(client, auth_header, mode='food', rating=5,
+                   images=[f'/uploads/{filename}'])
+
+    token = json.loads(_create_share(
+        client, auth_header, modeFilter='food', password='share9527',
+    ).data)['token']
+    media_url = f'/api/share/{token}/media/{filename}'
+    cache_path = os.path.join(helpers_module.UPLOAD_FOLDER, '.thumbnails', f'{filename}.webp')
+
+    assert client.get(f'{media_url}?variant=thumb').status_code == 401
+    assert client.get(f'{media_url}?variant=thumb&mt=forged').status_code == 401
+    assert not os.path.exists(cache_path)
+
+    unlocked = json.loads(_fetch_share(client, token, 'share9527').data)
+    image_url = unlocked['records'][0]['images'][0]
+    assert image_url.startswith(f'{media_url}?mt=')
+    assert 'variant=' not in image_url  # 相册 JSON 与画廊仍保存原图地址
+
+    assert client.get(f'{image_url}&variant=large').status_code == 400
+    assert not os.path.exists(cache_path)
+    traversal_url = image_url.replace(f'/media/{filename}', f'/media/..%2F{filename}')
+    assert client.get(f'{traversal_url}&variant=thumb').status_code == 404
+    assert not os.path.exists(cache_path)
+
+    thumbnail = client.get(f'{image_url}&variant=thumb')
+    assert thumbnail.status_code == 200, thumbnail.data
+    assert thumbnail.mimetype == 'image/webp'
+    with Image.open(io.BytesIO(thumbnail.data)) as image:
+        assert image.format == 'WEBP'
+        assert image.size == (640, 320)
+    assert os.path.isfile(cache_path)
+
+    full = client.get(image_url)
+    assert full.status_code == 200
+    assert full.data == original_bytes

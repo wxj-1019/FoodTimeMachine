@@ -136,6 +136,30 @@ SQLite → PostgreSQL 是两种数据库之间的数据搬迁，**不包含在�
 
 快照包含个人记录与照片，请按敏感数据保管。原始 outbox、IndexedDB meta、费用和来源审计保存在目标用户的 `browser_migration_audit` 特性中；安全偏好保存在 `browser_preferences`。浏览器认证状态不会迁移，地图/存储/AI 密钥需手工重新配置。
 
+### 全量灾备 ZIP 的隔离恢复
+
+管理后台 `GET /api/admin/backup/full` 可导出记录、关联费用、扩展特性、有效分享链接（含密码哈希而非明文）及本地媒体。建议按下列步骤在与生产隔离的空环境演练，不要首次就直接恢复到正式库：
+
+1. 在源站使用管理员账号下载 ZIP，并妥善保管；其中包含个人数据及可复用的分享密码哈希。
+2. 准备独立的目标数据库和空的本地上传目录。PostgreSQL 应使用单独的临时数据库，不能直接指向正式库；SQLite 应使用新的 `DB_NAME` 路径。目标需启动为独立实例并注册目标管理员账号。
+3. 恢复前确认目标的记录、费用、特性和分享为空，然后调用：
+   ```bash
+   curl -H "Authorization: Bearer 目标管理员Token" \
+     -F "file=@/完整路径/footprint_backup.zip" \
+     http://隔离目标地址/api/admin/restore/full
+   ```
+4. 新备份会先在内存中完成全 ZIP CRC、JSON 类型/数量和 manifest 数量检查，再检查所有应收录媒体的存在性、字节数与 SHA-256。任何预检失败均返回 `400`，不会写入目标业务数据或媒体。旧备份没有 manifest/checksum 时仍可恢复，但响应的 `checksum_status=unavailable`，只能在来源可信时接受。
+5. 核对响应中的 `records_restored`、`features_restored`、`expenses_restored`、`share_links_restored`、`media_restored`。`missing_media` 或任一 `skipped_*` 非空时 `partial=true`，不能视为完整恢复；`message` 也会提示核对。
+6. 通过目标 API 和业务页面逐项验证记录与费用的 `record_id` 关联、特性内容、分享过滤条件和原分享密码，并读取图片核对字节数/SHA-256。确认无误前保留源库、原上传目录和 ZIP，不切换生产流量。
+
+**限制与恢复边界：**
+
+- 只打包和恢复记录引用的本地媒体；外部 URL 与标记为云存储的 metadata 不会变成本地文件，云对象需按提供商另行备份。账号、用户密码和运行时密钥也不在该 ZIP 中。
+- `media_count` 是实际收录数，`expected_media_count` 包含源站导出时已缺失的文件；`missing_media` 非空的备份本身不完整，但其余媒体仍会校验。
+- 已存在记录走更新路径，冲突会列入 `skipped_records`；已有费用和分享令牌会跳过，不覆盖，也不会复活已撤销分享。
+- **预检通过不代表恢复整体原子**。后续媒体写入、媒体 ACL 登记、记录/费用/特性/分享写入不是一个跨文件系统与数据库的事务；磁盘满、数据库故障或进程中断可能留下部分结果且不会自动回滚。恢复前仍需独立数据库备份，失败后依据响应/日志检查再重试。
+- 此 ZIP 不能替代 SQLite 数据目录/上传目录备份，也不能替代 PostgreSQL `pg_dump` 加上传目录备份。
+
 ### 启用 HTTPS
 
 1. 将证书放入 `nginx/ssl/`（fullchain.pem + privkey.pem，

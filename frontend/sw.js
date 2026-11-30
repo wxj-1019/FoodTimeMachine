@@ -1,5 +1,5 @@
 // Service Worker for PWA
-const CACHE_NAME = 'footprint-v24-uiux-batch3';
+const CACHE_NAME = 'footprint-v27-query-media-performance';
 const APP_SHELL = [
     './',
     './index.html',

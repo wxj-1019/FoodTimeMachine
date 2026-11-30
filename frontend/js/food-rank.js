@@ -56,7 +56,7 @@ const FoodRankModule = {
         container.innerHTML = data.slice(0, 20).map((item, i) => {
             const avg = item.ratingCount ? (item.ratingSum / item.ratingCount).toFixed(1) : null;
             const thumbHtml = item.topThumb
-                ? `<img src="${resolveAssetUrl(item.topThumb)}" alt="" style="width:52px;height:52px;border-radius:10px;object-fit:cover;" onerror="this.style.display='none'">`
+                ? `<img src="${resolveAssetUrl(item.topThumb, 'thumb')}" alt="" loading="lazy" decoding="async" style="width:52px;height:52px;border-radius:10px;object-fit:cover;" onerror="this.style.display='none'">`
                 : `<div style="width:52px;height:52px;border-radius:10px;background:rgba(245,158,11,0.12);display:flex;align-items:center;justify-content:center;font-size:22px;">🏙️</div>`;
             return `
                 <div style="display:flex;align-items:center;gap:14px;padding:12px;margin-bottom:10px;border-radius:var(--radius-sm);

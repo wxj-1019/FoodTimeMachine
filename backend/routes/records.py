@@ -8,9 +8,10 @@ from datetime import datetime
 from flask import Blueprint, request, jsonify, g
 
 from backend.auth import login_required
+from backend.database import RecordConflictError
 from backend.helpers import (
     get_record_store, load_records, normalize_record_payload,
-    delete_record_assets, parse_float, parse_int, paginate_list
+    delete_record_assets, parse_float, parse_int
 )
 
 records_bp = Blueprint('records', __name__)
@@ -20,11 +21,26 @@ def _record_conflict_response(result):
     """将存储层的 owner/OCC 冲突转换为稳定的 409 响应。"""
     if result.get('_owner_conflict'):
         return jsonify({'error': '记录 ID 已被占用，请更换 ID 后重试', 'code': 409}), 409
-    return jsonify({
+    body = {
         'error': '记录版本冲突：该记录已被其他设备修改',
         'code': 409,
         'current_revision': result.get('_current_revision')
-    }), 409
+    }
+    if '_current_record' in result:
+        body['current_record'] = result['_current_record']
+    return jsonify(body), 409
+
+
+def _business_payload(record):
+    """Retry comparison excludes server versions/timestamps and storage-only fields."""
+    excluded = {
+        'revision', 'createdAt', 'updatedAt', 'created_at', 'updated_at',
+        'owner_id', 'ownerId',
+    }
+    return {
+        key: value for key, value in record.items()
+        if key not in excluded and not key.startswith('_')
+    }
 
 
 @records_bp.route('/api/records', methods=['GET'])
@@ -38,17 +54,21 @@ def get_records():
     year = request.args.get('year', type=int)
 
     store = get_record_store()
-    records = store.list(owner_id=g.current_user['user_id'])
-    
+    owner_id = g.current_user['user_id']
+    if 'page' in request.args or 'per_page' in request.args:
+        return jsonify(store.list_paginated(
+            owner_id=owner_id, mode=mode, keyword=keyword, year=year,
+            page=page, per_page=per_page,
+        ))
+
+    records = store.list(owner_id=owner_id)
+
     if mode:
         records = [r for r in records if r.get('mode') == mode]
     if keyword:
         records = [r for r in records if keyword.lower() in (r.get('title', '') + r.get('description', '') + r.get('location', '')).lower()]
     if year:
         records = [r for r in records if r.get('date', '').startswith(str(year))]
-
-    if 'page' in request.args or 'per_page' in request.args:
-        return jsonify(paginate_list(records, page, per_page))
 
     # 向后兼容：不传分页参数时返回全部记录列表
     return jsonify(records)
@@ -71,8 +91,8 @@ def get_record(record_id):
 def create_record():
     """创建记录（支持客户端分配稳定 ID 并提供幂等重试保护）"""
     data = request.get_json()
-    
-    if not data:
+
+    if not isinstance(data, dict) or not data:
         return jsonify({'error': '无效的数据'}), 400
     
     required_fields = ['mode', 'title']
@@ -90,18 +110,19 @@ def create_record():
     store = get_record_store()
     owner_id = g.current_user['user_id']
     
-    # 幂等性保障：如果该用户的此记录已存在（例如网络丢响应后的重试），则执行幂等更新并返回 200
-    existing = store.get(record_id, owner_id)
-    if existing:
-        result = store.update(record_id, record, owner_id)
-        if result and result.get('_conflict'):
-            return _record_conflict_response(result)
-        return jsonify(record), 200
-
+    # POST 始终直接创建；存储层原子地区分新插入、同属主重试和跨属主 ID 冲突。
     result = store.create(record, owner_id)
+    if result and result.get('_already_exists'):
+        current = result['_current_record']
+        if _business_payload(record) == _business_payload(current):
+            return jsonify(current), 200
+        return _record_conflict_response({
+            '_current_revision': current.get('revision') or 1,
+            '_current_record': current,
+        })
     if result and result.get('_conflict'):
         return _record_conflict_response(result)
-    return jsonify(record), 201
+    return jsonify(result), 201
 
 
 @records_bp.route('/api/records/import', methods=['POST'])
@@ -140,19 +161,26 @@ def import_records():
         normalized.append(normalize_record_payload(item))
 
     if replace:
-        for existing in store.list(owner_id=owner_id):
+        normalized_ids = [record['id'] for record in normalized]
+        if len(normalized_ids) != len(set(normalized_ids)):
+            return jsonify({'error': '导入数据包含重复的记录 ID'}), 400
+        try:
+            imported, removed = store.replace_records(normalized, owner_id)
+        except RecordConflictError as exc:
+            return _record_conflict_response(exc.record)
+        # 存储事务已经提交；仅清理本批次真正移除的旧记录资源。
+        for existing in removed:
             delete_record_assets(existing)
-            store.delete(existing.get('id'), owner_id)
-
-    imported = []
-    for record in normalized:
-        if store.get(record['id'], owner_id):
-            result = store.update(record['id'], record, owner_id)
-        else:
-            result = store.create(record, owner_id)
-        if result and result.get('_conflict'):
-            return _record_conflict_response(result)
-        imported.append(record)
+    else:
+        imported = []
+        for record in normalized:
+            if store.get(record['id'], owner_id):
+                result = store.update(record['id'], record, owner_id)
+            else:
+                result = store.create(record, owner_id)
+            if result and result.get('_conflict'):
+                return _record_conflict_response(result)
+            imported.append(record)
 
     return jsonify({
         'message': '导入成功',
@@ -177,16 +205,24 @@ def delete_records():
 @records_bp.route('/api/records/<record_id>', methods=['PUT'])
 @login_required
 def update_record(record_id):
-    """更新记录"""
+    """更新已有记录；带版本时要求精确匹配，无版本时保留旧客户端的 LWW 语义。"""
     data = request.get_json()
+    if not isinstance(data, dict):
+        return jsonify({'error': '无效的数据'}), 400
+    if 'revision' in data:
+        revision = data['revision']
+        if type(revision) is not int or revision < 1:
+            return jsonify({'error': 'revision 必须是正整数', 'code': 400}), 400
+
     store = get_record_store()
     owner_id = g.current_user['user_id']
     record = store.get(record_id, owner_id)
-    
+
     if not record:
         return jsonify({'error': '记录不存在'}), 404
-    
-    # 更新字段
+
+    # 更新字段；路径 ID 永远覆盖请求体中的 ID。
+    record['id'] = record_id
     for key in ['mode', 'title', 'description', 'location', 'latitude', 'longitude', 'date', 'images', 'rating', 'price', 'tags', 'metadata']:
         if key in data:
             if key in ('latitude', 'longitude', 'price'):
@@ -195,16 +231,20 @@ def update_record(record_id):
                 record[key] = parse_int(data.get(key))
             else:
                 record[key] = data[key]
-    
+
     if 'revision' in data:
         record['revision'] = data['revision']
+    else:
+        record.pop('revision', None)
 
     record['updatedAt'] = datetime.now().isoformat()
     result = store.update(record_id, record, owner_id)
-    if result and result.get('_conflict'):
+    if result is None:
+        return jsonify({'error': '记录不存在'}), 404
+    if result.get('_conflict'):
         return _record_conflict_response(result)
-    
-    return jsonify(record)
+
+    return jsonify(result)
 
 
 @records_bp.route('/api/records/<record_id>', methods=['DELETE'])

@@ -3,10 +3,13 @@
 提供系统概览、前台排版配置、内容管理辅助、数据库脚手架与图床存储测试等能力。
 """
 import os
+import re
 import time
 import json
 import io
+import hashlib
 import zipfile
+from urllib.parse import urlsplit
 from flask import Blueprint, request, jsonify, g, send_file
 
 from backend.auth import require_admin
@@ -17,6 +20,269 @@ from backend.helpers import (
 from backend.database import create_storage
 
 admin_bp = Blueprint('admin', __name__)
+
+
+# 上传文件由服务端生成名称。备份与恢复共用同一套白名单，避免把 URL、
+# 路径穿越片段或云对象元数据误当成本地文件。
+_SAFE_MEDIA_NAME = re.compile(r'^[A-Za-z0-9][A-Za-z0-9._-]{0,120}$')
+
+
+def _local_media_filename(value, allow_bare=False):
+    """从本地媒体 URL/名称提取安全文件名；外部 URL 与非本地名称返回 None。"""
+    if not isinstance(value, str):
+        return None
+    try:
+        parsed = urlsplit(value)
+    except (TypeError, ValueError):
+        return None
+    if parsed.scheme or parsed.netloc:
+        return None
+
+    # urlsplit 已去掉 query 与 fragment；不允许 uploads 下再有子目录。
+    path = parsed.path
+    if path.startswith('/uploads/'):
+        candidate = path[len('/uploads/'):]
+    elif allow_bare:
+        candidate = path
+    else:
+        return None
+    return candidate if _SAFE_MEDIA_NAME.fullmatch(candidate or '') else None
+
+
+def _record_media_filenames(records):
+    """汇总记录真正引用的本地媒体；云存储 metadata 不进入本地灾备包。"""
+    filenames = set()
+    for record in records:
+        if not isinstance(record, dict):
+            continue
+        images = record.get('images') or []
+        if isinstance(images, list):
+            for image in images:
+                filename = _local_media_filename(image)
+                if filename:
+                    filenames.add(filename)
+
+        metadata = record.get('metadata')
+        if not isinstance(metadata, dict):
+            continue
+        metadata_images = metadata.get('images') or []
+        if not isinstance(metadata_images, list):
+            continue
+        for image in metadata_images:
+            if not isinstance(image, dict):
+                continue
+            provider = image.get('storage_provider', image.get('provider', 'local'))
+            if not isinstance(provider, str) or provider.lower() != 'local':
+                continue
+            # 有 URL 时以 URL 判定是否本地，避免云对象缺少 provider 时误收 filename。
+            if image.get('url') is not None:
+                filename = _local_media_filename(image.get('url'))
+            else:
+                filename = _local_media_filename(
+                    image.get('filename') or image.get('storage_key'),
+                    allow_bare=True,
+                )
+            if filename:
+                filenames.add(filename)
+    return filenames
+
+
+def _read_backup_json(zf, name, default, expected_type):
+    if name not in zf.namelist():
+        return default
+    try:
+        text = zf.read(name).decode('utf-8')
+        value = json.loads(
+            text,
+            parse_constant=lambda constant: (_ for _ in ()).throw(
+                ValueError(f'非标准 JSON 数值: {constant}')
+            ),
+        )
+    except (UnicodeDecodeError, json.JSONDecodeError, ValueError) as exc:
+        raise ValueError(f'{name} 不是有效的 UTF-8 JSON: {exc}') from exc
+    if not isinstance(value, expected_type):
+        raise ValueError(f'{name} 类型无效，应为 {expected_type.__name__}')
+    return value
+
+
+def _validate_backup_items(items, label, id_field):
+    seen = set()
+    for item in items:
+        if not isinstance(item, dict):
+            raise ValueError(f'{label} 中的每一项都必须是 JSON 对象')
+        identifier = item.get(id_field)
+        if not isinstance(identifier, str) or not identifier.strip():
+            raise ValueError(f'{label} 中存在缺少有效 {id_field} 的项目')
+        if identifier in seen:
+            raise ValueError(f'{label} 中存在重复 ID: {identifier}')
+        seen.add(identifier)
+
+
+def _validate_manifest_count(manifest, field, actual, required):
+    if field not in manifest:
+        if required:
+            raise ValueError(f'manifest.json 缺少 {field}')
+        return
+    value = manifest[field]
+    if isinstance(value, bool) or not isinstance(value, int) or value < 0:
+        raise ValueError(f'manifest.json 的 {field} 必须是非负整数')
+    if value != actual:
+        raise ValueError(f'manifest.json 的 {field}={value} 与实际数量 {actual} 不符')
+
+
+def _preflight_full_restore(zf):
+    """在任何目标写入前验证整个 ZIP，并返回已验证的恢复计划。"""
+    infos = zf.infolist()
+    names = [info.filename for info in infos]
+    if len(names) != len(set(names)):
+        raise ValueError('备份包包含重复 ZIP 条目，无法安全恢复')
+    if 'records.json' not in names:
+        raise ValueError('无效的备份包：缺少 records.json')
+
+    # testzip 会解压并检查所有成员（包括未识别成员）的 CRC，不能只检查用到的文件。
+    bad_member = zf.testzip()
+    if bad_member:
+        raise ValueError(f'备份包 CRC 校验失败: {bad_member}')
+
+    records = _read_backup_json(zf, 'records.json', None, list)
+    features = _read_backup_json(zf, 'features.json', {}, dict)
+    expenses = _read_backup_json(zf, 'expenses.json', [], list)
+    share_links = _read_backup_json(zf, 'share_links.json', [], list)
+    _validate_backup_items(records, 'records.json', 'id')
+    _validate_backup_items(expenses, 'expenses.json', 'id')
+    _validate_backup_items(share_links, 'share_links.json', 'token')
+    for record in records:
+        if 'images' in record and not isinstance(record['images'], list):
+            raise ValueError(f"记录 {record['id']} 的 images 必须是数组")
+        if 'metadata' in record and not isinstance(record['metadata'], dict):
+            raise ValueError(f"记录 {record['id']} 的 metadata 必须是对象")
+    for expense in expenses:
+        amount = expense.get('amount')
+        if isinstance(amount, bool) or not isinstance(amount, (int, float)):
+            raise ValueError(f"费用 {expense['id']} 缺少有效的数值 amount")
+
+    media_members = {}
+    for info in infos:
+        if info.is_dir() or not info.filename.startswith('media/'):
+            continue
+        filename = info.filename[len('media/'):]
+        if not _SAFE_MEDIA_NAME.fullmatch(filename or ''):
+            raise ValueError(f'备份包包含不安全的媒体路径: {info.filename}')
+        media_members[filename] = info
+
+    manifest = None
+    if 'manifest.json' in names:
+        manifest = _read_backup_json(zf, 'manifest.json', None, dict)
+        version = manifest.get('version')
+        if version is not None and str(version).split('.', 1)[0] != '1':
+            raise ValueError(f'不支持的备份 manifest 版本: {version}')
+
+    referenced_media = _record_media_filenames(records)
+    modern_fields = {'media', 'expected_media_count', 'missing_media'}
+    verified = manifest is not None and bool(modern_fields.intersection(manifest))
+    media_plan = []
+    missing_media = set()
+
+    if manifest is not None:
+        actual_counts = {
+            'record_count': len(records),
+            'features_count': len(features),
+            'expense_count': len(expenses),
+            'share_link_count': len(share_links),
+        }
+        for field, actual in actual_counts.items():
+            _validate_manifest_count(manifest, field, actual, verified)
+
+    if not verified:
+        # 旧包可能没有 manifest，或 v1 manifest 尚无逐文件 checksum。
+        if manifest is not None:
+            _validate_manifest_count(manifest, 'media_count', len(media_members), False)
+        media_plan = [
+            {'name': name, 'archive': f'media/{name}'}
+            for name in sorted(media_members)
+        ]
+        missing_media = referenced_media.difference(media_members)
+        checksum_status = 'unavailable'
+    else:
+        for field in ('media', 'expected_media_count', 'missing_media'):
+            if field not in manifest:
+                raise ValueError(f'manifest.json 缺少 {field}')
+        descriptors = manifest['media']
+        declared_missing = manifest['missing_media']
+        if not isinstance(descriptors, list):
+            raise ValueError('manifest.json 的 media 必须是数组')
+        if not isinstance(declared_missing, list):
+            raise ValueError('manifest.json 的 missing_media 必须是数组')
+
+        descriptor_names = set()
+        for descriptor in descriptors:
+            if not isinstance(descriptor, dict):
+                raise ValueError('manifest.json 的 media 描述项必须是对象')
+            name = descriptor.get('name')
+            archive = descriptor.get('archive')
+            size = descriptor.get('size')
+            sha256 = descriptor.get('sha256')
+            if not isinstance(name, str) or not _SAFE_MEDIA_NAME.fullmatch(name):
+                raise ValueError('manifest.json 包含不安全的媒体文件名')
+            if name in descriptor_names:
+                raise ValueError(f'manifest.json 包含重复媒体: {name}')
+            if archive != f'media/{name}':
+                raise ValueError(f'媒体 {name} 的 archive 路径无效')
+            if isinstance(size, bool) or not isinstance(size, int) or size < 0:
+                raise ValueError(f'媒体 {name} 的 size 必须是非负整数')
+            if not isinstance(sha256, str) or not re.fullmatch(r'[0-9a-fA-F]{64}', sha256):
+                raise ValueError(f'媒体 {name} 的 sha256 格式无效')
+            descriptor_names.add(name)
+            media_plan.append(dict(descriptor, sha256=sha256.lower()))
+
+        for name in declared_missing:
+            if not isinstance(name, str) or not _SAFE_MEDIA_NAME.fullmatch(name):
+                raise ValueError('manifest.json 的 missing_media 包含无效文件名')
+        if len(declared_missing) != len(set(declared_missing)):
+            raise ValueError('manifest.json 的 missing_media 包含重复文件名')
+        missing_media = set(declared_missing)
+        if not missing_media.issubset(referenced_media):
+            raise ValueError('manifest.json 的 missing_media 含有未被记录引用的文件')
+        if descriptor_names.intersection(missing_media):
+            raise ValueError('媒体不能同时出现在 media 与 missing_media 中')
+        if descriptor_names.union(missing_media) != referenced_media:
+            raise ValueError('manifest.json 的媒体清单与 records.json 引用不一致')
+        if descriptor_names != set(media_members):
+            raise ValueError('manifest.json 的媒体清单与 ZIP 实际媒体文件不一致')
+
+        _validate_manifest_count(manifest, 'media_count', len(descriptors), True)
+        _validate_manifest_count(manifest, 'expected_media_count', len(referenced_media), True)
+
+        # 所有必需媒体均先核对 ZIP 大小、实际字节数与 SHA-256。
+        for descriptor in media_plan:
+            name = descriptor['name']
+            info = media_members[name]
+            if info.file_size != descriptor['size']:
+                raise ValueError(f'媒体 {name} 的大小与 manifest 不符')
+            digest = hashlib.sha256()
+            actual_size = 0
+            with zf.open(info, 'r') as source:
+                while True:
+                    chunk = source.read(1024 * 1024)
+                    if not chunk:
+                        break
+                    actual_size += len(chunk)
+                    digest.update(chunk)
+            if actual_size != descriptor['size']:
+                raise ValueError(f'媒体 {name} 的实际大小校验失败')
+            if digest.hexdigest() != descriptor['sha256']:
+                raise ValueError(f'媒体 {name} 的 SHA-256 校验失败')
+        checksum_status = 'verified'
+
+    return {
+        'records': records,
+        'features': features,
+        'expenses': expenses,
+        'share_links': share_links,
+        'media': media_plan,
+        'missing_media': sorted(missing_media),
+        'checksum_status': checksum_status,
+    }
 
 
 @admin_bp.route('/api/admin/overview', methods=['GET'])
@@ -127,8 +393,7 @@ def admin_db_status():
     error_msg = None
     record_count = 0
     try:
-        records = store.list(owner_id=user_id)
-        record_count = len(records)
+        record_count = store.count_records(user_id)
     except Exception as e:
         healthy = False
         error_msg = str(e)
@@ -308,7 +573,7 @@ def admin_backup_snapshot():
 @admin_bp.route('/api/admin/backup/full', methods=['GET'])
 @require_admin
 def admin_backup_full():
-    """下载全量灾备 ZIP 压缩包 (包含 Manifest + Records + Features + 本地图片实体)"""
+    """下载带逐文件校验信息的全量灾备 ZIP（仅包含本地媒体实体）。"""
     store = get_record_store()
     user = g.current_user
     user_id = user['user_id'] if user else None
@@ -317,24 +582,39 @@ def admin_backup_full():
     features = store.get_user_features(user_id) if user_id and hasattr(store, 'get_user_features') else {}
     expenses = store.list_expenses(owner_id=user_id) if user_id and hasattr(store, 'list_expenses') else []
     share_links = store.list_share_links(user_id) if user_id and hasattr(store, 'list_share_links') else []
-
-    # 提取所有关联的本地图片文件名
-    media_filenames = set()
-    for r in records:
-        for img in r.get('images', []):
-            if isinstance(img, str) and '/uploads/' in img:
-                media_filenames.add(img.rsplit('/uploads/', 1)[1])
-        for meta_img in r.get('metadata', {}).get('images', []):
-            fn = meta_img.get('filename') or meta_img.get('storage_key')
-            if fn:
-                media_filenames.add(os.path.basename(fn))
+    media_filenames = _record_media_filenames(records)
 
     import backend.helpers as helpers
     upload_folder = helpers.UPLOAD_FOLDER
 
     zip_buffer = io.BytesIO()
-    media_count = 0
+    media_descriptors = []
+    missing_media = []
     with zipfile.ZipFile(zip_buffer, 'w', zipfile.ZIP_DEFLATED) as zf:
+        zf.writestr('records.json', json.dumps(records, ensure_ascii=False, indent=2))
+        zf.writestr('features.json', json.dumps(features, ensure_ascii=False, indent=2))
+        zf.writestr('expenses.json', json.dumps(expenses, ensure_ascii=False, indent=2))
+        zf.writestr('share_links.json', json.dumps(share_links, ensure_ascii=False, indent=2))
+
+        for filename in sorted(media_filenames):
+            local_path = os.path.join(upload_folder, filename)
+            try:
+                # 一次读取的字节同时用于摘要和归档，避免导出期间文件变化导致描述失真。
+                with open(local_path, 'rb') as source:
+                    content = source.read()
+            except OSError:
+                missing_media.append(filename)
+                continue
+            descriptor = {
+                'name': filename,
+                'archive': f'media/{filename}',
+                'size': len(content),
+                'sha256': hashlib.sha256(content).hexdigest(),
+            }
+            zf.writestr(descriptor['archive'], content)
+            media_descriptors.append(descriptor)
+
+        # 保留 v1 原有字段；media_count 是实际收录数，expected_media_count 包含缺失项。
         manifest = {
             'version': '1.0',
             'type': 'footprint_disaster_recovery_backup',
@@ -344,20 +624,11 @@ def admin_backup_full():
             'features_count': len(features),
             'expense_count': len(expenses),
             'share_link_count': len(share_links),
+            'media_count': len(media_descriptors),
+            'expected_media_count': len(media_filenames),
+            'media': media_descriptors,
+            'missing_media': missing_media,
         }
-        zf.writestr('records.json', json.dumps(records, ensure_ascii=False, indent=2))
-        zf.writestr('features.json', json.dumps(features, ensure_ascii=False, indent=2))
-        zf.writestr('expenses.json', json.dumps(expenses, ensure_ascii=False, indent=2))
-        zf.writestr('share_links.json', json.dumps(share_links, ensure_ascii=False, indent=2))
-
-        for fn in media_filenames:
-            clean_fn = os.path.basename(fn)
-            local_path = os.path.join(upload_folder, clean_fn)
-            if os.path.exists(local_path):
-                zf.write(local_path, arcname=f'media/{clean_fn}')
-                media_count += 1
-
-        manifest['media_count'] = media_count
         zf.writestr('manifest.json', json.dumps(manifest, ensure_ascii=False, indent=2))
 
     zip_buffer.seek(0)
@@ -373,84 +644,104 @@ def admin_backup_full():
 @admin_bp.route('/api/admin/restore/full', methods=['POST'])
 @require_admin
 def admin_restore_full():
-    """从全量灾备 ZIP 压缩包还原记录、特征与本地媒体文件"""
+    """预检整个备份后恢复数据与本地媒体；运行期写入仍非跨资源事务。"""
     if 'file' not in request.files:
         return jsonify({'error': '缺少备份文件'}), 400
     file = request.files['file']
-    if not file.filename.lower().endswith('.zip'):
+    if not (file.filename or '').lower().endswith('.zip'):
         return jsonify({'error': '仅支持 .zip 格式的全量备份文件'}), 400
 
-    store = get_record_store()
     user = g.current_user
     user_id = user['user_id'] if user else None
-
-    import backend.helpers as helpers
-    upload_folder = helpers.UPLOAD_FOLDER
 
     try:
         content = file.read()
         with zipfile.ZipFile(io.BytesIO(content), 'r') as zf:
-            namelist = zf.namelist()
-            if 'records.json' not in namelist:
-                return jsonify({'error': '无效的备份包：缺少 records.json'}), 400
+            # 此调用完成所有 CRC、JSON、manifest 数量与媒体哈希检查后才允许目标写入。
+            plan = _preflight_full_restore(zf)
 
-            records_data = json.loads(zf.read('records.json').decode('utf-8'))
-            features_data = {}
-            if 'features.json' in namelist:
-                features_data = json.loads(zf.read('features.json').decode('utf-8'))
-            expenses_data = json.loads(zf.read('expenses.json').decode('utf-8')) if 'expenses.json' in namelist else []
-            share_links_data = json.loads(zf.read('share_links.json').decode('utf-8')) if 'share_links.json' in namelist else []
+            # 延迟到预检通过后获取 store，避免无效归档触发目标 schema/目录写入。
+            store = get_record_store()
+            import backend.helpers as helpers
+            upload_folder = helpers.UPLOAD_FOLDER
 
-            # 恢复媒体实体文件
+            # 恢复媒体实体文件。描述符对应的成员已在预检中验证大小和 SHA-256。
             media_restored = 0
-            os.makedirs(upload_folder, exist_ok=True)
-            for name in namelist:
-                if name.startswith('media/') and not name.endswith('/'):
-                    clean_name = os.path.basename(name)
-                    if clean_name:
-                        target_path = os.path.join(upload_folder, clean_name)
-                        with open(target_path, 'wb') as f:
-                            f.write(zf.read(name))
-                        if hasattr(store, 'register_media_asset') and user_id:
-                            store.register_media_asset(clean_name, user_id)
-                        media_restored += 1
+            if plan['media']:
+                os.makedirs(upload_folder, exist_ok=True)
+            for descriptor in plan['media']:
+                filename = descriptor['name']
+                target_path = os.path.join(upload_folder, filename)
+                with open(target_path, 'wb') as target:
+                    target.write(zf.read(descriptor['archive']))
+                if hasattr(store, 'register_media_asset') and user_id:
+                    store.register_media_asset(filename, user_id)
+                media_restored += 1
 
-            # 导入记录（冲突的记录跳过并如实上报，不静默计为成功）
-            records_count = 0
+            # 现有记录必须走 update（只更新），新记录才走 create（只插入）。
+            records_restored = 0
             skipped_records = []
-            for r in records_data:
-                if not isinstance(r, dict) or not r.get('id'):
+            for record in plan['records']:
+                record_id = record['id']
+                existing = store.get(record_id, user_id)
+                result = (
+                    store.update(record_id, record, user_id)
+                    if existing else store.create(record, user_id)
+                )
+                if (
+                    not isinstance(result, dict)
+                    or result.get('_conflict')
+                    or result.get('_already_exists')
+                ):
+                    skipped_records.append(record_id)
                     continue
-                result = store.update(r['id'], r, user_id) if store.get(r['id'], user_id) else store.create(r, user_id)
-                if result and result.get('_conflict'):
-                    skipped_records.append(r['id'])
-                    continue
-                records_count += 1
+                records_restored += 1
 
-            # 导入扩展特性数据
+            features_restored = 0
+            skipped_features = []
             if hasattr(store, 'save_user_feature') and user_id:
-                for k, v in features_data.items():
-                    store.save_user_feature(user_id, k, v)
+                for key, value in plan['features'].items():
+                    store.save_user_feature(user_id, key, value)
+                    features_restored += 1
+            else:
+                skipped_features = list(plan['features'])
 
-            # 导入费用（按 ID 去重，已存在的跳过）
+            # 已存在的费用不覆盖，且所有跳过项都显式返回。
             expenses_restored = 0
-            if user_id and hasattr(store, 'list_expenses'):
-                existing_expenses = {e.get('id') for e in store.list_expenses(owner_id=user_id)}
-                for e in expenses_data:
-                    if not isinstance(e, dict) or not e.get('id') or e['id'] in existing_expenses:
+            skipped_expenses = []
+            if user_id and hasattr(store, 'list_expenses') and hasattr(store, 'create_expense'):
+                existing_expenses = {
+                    expense.get('id') for expense in store.list_expenses(owner_id=user_id)
+                }
+                for expense in plan['expenses']:
+                    expense_id = expense['id']
+                    if expense_id in existing_expenses:
+                        skipped_expenses.append(expense_id)
                         continue
-                    item = {key: e.get(key) for key in
-                            ('record_id', 'mode', 'category', 'amount', 'currency', 'description', 'date')}
-                    item['id'] = e['id']
+                    item = {
+                        key: expense.get(key) for key in (
+                            'record_id', 'mode', 'category', 'amount',
+                            'currency', 'description', 'date',
+                        )
+                    }
+                    item['id'] = expense_id
                     store.create_expense(item, user_id)
+                    existing_expenses.add(expense_id)
                     expenses_restored += 1
+            else:
+                skipped_expenses = [expense['id'] for expense in plan['expenses']]
 
-            # 导入分享链接（保留令牌与密码哈希，已存在的跳过）
+            # 保留令牌与密码哈希；包括已撤销链接在内的已有令牌不复活、不覆盖。
             share_links_restored = 0
-            if user_id and hasattr(store, 'create_share_link'):
-                for link in share_links_data:
-                    token = link.get('token') if isinstance(link, dict) else None
-                    if not token or store.get_share_link(token):
+            skipped_share_links = []
+            if (
+                user_id and hasattr(store, 'create_share_link')
+                and hasattr(store, 'get_share_link')
+            ):
+                for link in plan['share_links']:
+                    token = link['token']
+                    if store.get_share_link(token):
+                        skipped_share_links.append(token)
                         continue
                     store.create_share_link(
                         user_id, token,
@@ -460,15 +751,34 @@ def admin_restore_full():
                         expires_at=link.get('expires_at'),
                     )
                     share_links_restored += 1
+            else:
+                skipped_share_links = [link['token'] for link in plan['share_links']]
 
+        partial = bool(
+            plan['missing_media'] or skipped_records or skipped_features
+            or skipped_expenses or skipped_share_links
+        )
+        if partial:
+            message = '恢复已执行，但存在缺失媒体或跳过项，请核对恢复结果'
+        elif plan['checksum_status'] == 'verified':
+            message = '全量数据与本地媒体恢复完成，媒体校验通过'
+        else:
+            message = '恢复完成；旧版备份未提供媒体校验和'
         return jsonify({
             'success': True,
-            'message': '全量数据与媒体资源恢复完成',
-            'records_restored': records_count,
-            'skipped_records': skipped_records,
+            'message': message,
+            'partial': partial,
+            'checksum_status': plan['checksum_status'],
+            'records_restored': records_restored,
+            'features_restored': features_restored,
             'expenses_restored': expenses_restored,
             'share_links_restored': share_links_restored,
-            'media_restored': media_restored
+            'media_restored': media_restored,
+            'missing_media': plan['missing_media'],
+            'skipped_records': skipped_records,
+            'skipped_features': skipped_features,
+            'skipped_expenses': skipped_expenses,
+            'skipped_share_links': skipped_share_links,
         })
-    except Exception as e:
-        return jsonify({'error': f'解压或恢复备份失败: {str(e)}'}), 400
+    except Exception as exc:
+        return jsonify({'error': f'解压、预检或恢复备份失败: {str(exc)}'}), 400
