@@ -623,8 +623,7 @@
             if (btnViewAll) btnViewAll.textContent = isEn ? 'View All →' : '查看全部 →';
 
             // 7. 添加记录弹窗 (Add Modal)
-            const modalTitle = document.getElementById('modal-add-title');
-            if (modalTitle) modalTitle.textContent = isEn ? 'Add record' : '添加记录';
+            syncAddModalLabels(isEn);
             const modalSub = document.getElementById('modal-add-subtitle');
             if (modalSub) modalSub.textContent = isEn ? 'Capture trips & culinary stories forever' : '选几张照片，写几句话，留下这一刻。';
             const labelPhotos = document.getElementById('label-add-photos');
@@ -662,8 +661,7 @@
 
             const btnCancel = document.getElementById('btn-cancel-add');
             if (btnCancel) btnCancel.textContent = isEn ? 'Cancel' : '取消';
-            const btnSave = document.getElementById('btn-save-record');
-            if (btnSave) btnSave.textContent = isEn ? 'Save record' : '保存记录';
+            // 标题与保存按钮文案由 syncAddModalLabels 统一按新增/编辑态设置
 
             const fab = document.getElementById('fab-add');
             if (fab) fab.title = isEn ? 'Add Footprint' : '记录足迹';
@@ -2937,7 +2935,7 @@
                 persistLocalRecords();
                 await updateConnectionBadge(false);
                 if (isCurrentDraft(session)) {
-                    render(); closeModal('add');
+                    render(); closeModal('add', true);
                     toast('后端离线，已保存在本机离线同步队列');
                 }
                 initMainMap();
@@ -2951,7 +2949,7 @@
             }
             persistLocalRecords();
             render();
-            if (isCurrentDraft(session)) { closeModal('add'); toast('保存成功'); }
+            if (isCurrentDraft(session)) { closeModal('add', true); toast('保存成功'); }
             initMainMap();
         }
 
@@ -3067,14 +3065,34 @@
         }
 
         // ========== Modal ==========
+        // 新增/编辑态共用一个弹窗：按 state.editingId 切换标题与保存按钮文案（中英同步）
+        function syncAddModalLabels(isEn = (currentLang === 'en')) {
+            const editing = !!state.editingId;
+            const title = document.getElementById('modal-add-title');
+            if (title) title.textContent = isEn
+                ? (editing ? 'Edit record' : 'Add record')
+                : (editing ? '编辑记录' : '添加记录');
+            const save = document.getElementById('btn-save-record');
+            if (save) {
+                const label = isEn
+                    ? (editing ? 'Save changes' : 'Save record')
+                    : (editing ? '保存修改' : '保存记录');
+                save.textContent = label;
+                // updateSaveButtonState 在保存/上传结束后会恢复到 idleLabel，必须一并更新
+                save.dataset.idleLabel = label;
+            }
+        }
+
         function openModal(type) {
             const overlay = document.getElementById(`modal-${type}`);
             if (!overlay) return;
             if (type === 'add') {
                 if (!state.editingId) {
-                    document.getElementById('input-date').value = new Date().toISOString().split('T')[0];
+                    document.getElementById('input-date').value = localDateString();
                     selectRecordType(state.filter === 'food' ? 'food' : 'travel');
                 }
+                // 记录表单打开时的快照，供关闭时判断是否有未保存的修改
+                activeDraft.baseline = readRecordForm();
             }
             if (type === 'guide') { state.guideStep = 0; renderGuideStep(); }
             if (type === 'account') document.getElementById('account-error').style.display = 'none';
@@ -3089,9 +3107,48 @@
             } });
             else overlay.classList.add('active');
         }
-        function closeModal(type) {
+
+        // 以本地时区生成 YYYY-MM-DD（toISOString 会按 UTC 取日期，东八区凌晨会得到前一天）
+        function localDateString(date = new Date()) {
+            const y = date.getFullYear();
+            const m = String(date.getMonth() + 1).padStart(2, '0');
+            const d = String(date.getDate()).padStart(2, '0');
+            return `${y}-${m}-${d}`;
+        }
+
+        function readRecordForm() {
+            const val = id => (document.getElementById(id)?.value ?? '');
+            return [
+                val('input-title'), val('input-desc'), val('input-location'),
+                val('input-date'), val('input-price'), val('input-rating'),
+                (state.images || []).join('|')
+            ].join('\u0001');
+        }
+
+        function isRecordFormDirty() {
+            const baseline = activeDraft.baseline;
+            if (baseline === undefined || baseline === null) return false;
+            return readRecordForm() !== baseline;
+        }
+
+        async function requestCloseAddModal() {
+            if (activeDraft.saving) return;
+            if (isRecordFormDirty()) {
+                const ok = (window.AppDialog) ? await AppDialog.confirm({
+                    title: t('discardTitle'),
+                    message: t('discardMessage'),
+                    danger: true,
+                    confirmText: t('discardConfirm')
+                }) : confirm(t('discardMessage'));
+                if (!ok) return;
+            }
+            closeModal('add', true);
+        }
+
+        function closeModal(type, force = false) {
             const overlay = document.getElementById(`modal-${type}`);
             if (!overlay) return;
+            if (type === 'add' && !force) { requestCloseAddModal(); return; }
             if (window.AppMotion) AppMotion.setDialogState(overlay, false);
             else overlay.classList.remove('active');
             if (type === 'add') {
@@ -3106,6 +3163,8 @@
                 state.editingId = null;
                 window._lat = null;
                 window._lng = null;
+                // 回到新增态文案，避免下次打开新增时仍显示“编辑记录”
+                syncAddModalLabels();
             }
             if (type === 'account') {
                 // 关闭即清空，避免密码留在 DOM 中
@@ -4172,8 +4231,9 @@
             // 设置记录类型（love 记录保留为普通记录类型）
             selectRecordType(record.mode === 'food' ? 'food' : record.mode === 'love' ? 'love' : 'travel');
 
-            // 标记为编辑状态
+            // 标记为编辑状态，并切换弹窗为编辑态文案
             state.editingId = id;
+            syncAddModalLabels();
 
             // 打开模态框
             openModal('add');
