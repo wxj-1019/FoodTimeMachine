@@ -2134,6 +2134,18 @@
         }
 
         // ========== Demo Data ==========
+        // 示例记录的身份依据：标题 + 日期双匹配，用于区分示例与用户自己的记录
+        const DEMO_RECORD_KEYS = [
+            '西安 · 古城探秘|2026-04-10',
+            '杭州 · 西湖漫步|2026-07-20',
+            '成都 · 火锅之夜|2026-06-15',
+            '桂林 · 漓江竹筏画中游|2026-05-18',
+            '厦门 · 鼓浪屿日落|2026-05-01'
+        ];
+        function isDemoRecord(record) {
+            return !!record && DEMO_RECORD_KEYS.includes(`${record.title}|${record.date}`);
+        }
+
         function upgradeDemoAssets() {
             if (localStorage.getItem('footprint_demo') !== '1' || localStorage.getItem('footprint_demo_version') === '4') return;
             const assetMap = {
@@ -2312,30 +2324,50 @@
             if (!silent) toast('已载入示例数据');
         }
 
-        function clearDemoData() {
-            state.records = [];
-            localStorage.removeItem('footprint_data');
-            localStorage.removeItem('footprint_demo');
-            localStorage.setItem('footprint_user_cleared', '1');
+        async function clearDemoData() {
+            const demoRecords = state.records.filter(isDemoRecord);
+            const userRecords = state.records.filter(r => !isDemoRecord(r));
+            if (demoRecords.length === 0) {
+                toast('没有可清空的示例数据');
+                updateDemoButtons();
+                return;
+            }
+            const keepNote = userRecords.length > 0
+                ? `你的 ${userRecords.length} 条记录会保留。`
+                : '';
+            const ok = (window.AppDialog) ? await AppDialog.confirm({
+                title: '清空示例数据',
+                message: `将删除 ${demoRecords.length} 条示例记录。${keepNote}此操作不可撤销。`,
+                danger: true,
+                confirmText: '确认清空'
+            }) : confirm(`确定清空 ${demoRecords.length} 条示例记录吗？${keepNote}`);
+            if (!ok) return;
+
+            // 只移除示例记录，用户自己的记录原样保留
+            state.records = userRecords;
             ['travel_plans', 'wishes', 'footprint_expenses', 'ingredients', 'footprint_custom_foods', 'anniversaries', 'love_notes', 'date_plans', 'couple_tasks'].forEach(k => {
                 localStorage.removeItem(k);
             });
+            localStorage.removeItem('footprint_demo');
+            localStorage.setItem('footprint_user_cleared', '1');
             persistLocalRecords();
             render();
             initMainMap();
             updateDemoButtons();
-            toast('已清空示例数据');
+            toast(userRecords.length > 0 ? `已清空示例数据，保留 ${userRecords.length} 条记录` : '已清空示例数据');
         }
 
         function updateDemoButtons() {
             const loadBtn = document.getElementById('btn-load-demo');
             const clearBtn = document.getElementById('btn-clear-demo');
             if (!loadBtn || !clearBtn) return;
-            const isDemo = localStorage.getItem('footprint_demo') === '1' && state.records.length > 0;
-            loadBtn.style.display = isDemo ? 'none' : '';
-            clearBtn.style.display = isDemo ? '' : 'none';
+            const hasDemo = state.records.some(isDemoRecord);
+            // 一旦用户有了自己的记录，就不再展示“清空”入口，避免误触
+            const onlyDemo = hasDemo && state.records.every(isDemoRecord);
+            loadBtn.style.display = (hasDemo || state.records.length > 0) ? 'none' : '';
+            clearBtn.style.display = onlyDemo ? '' : 'none';
             const notice = document.getElementById('demo-notice');
-            if (notice) notice.style.display = isDemo ? '' : 'none';
+            if (notice) notice.style.display = hasDemo ? '' : 'none';
         }
 
         // ========== Upload ==========
