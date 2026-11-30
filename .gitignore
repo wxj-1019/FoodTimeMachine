@@ -48,6 +48,11 @@ backend/uploads/*
 *.db
 *.sqlite
 *.sqlite3
+# SQLite WAL 模式的伴随文件（服务运行时产生，可能处于半写入状态）
+*.db-shm
+*.db-wal
+*.sqlite-shm
+*.sqlite-wal
 backend/runtime_config.json
 backend/runtime_secrets.json
 runtime_secrets.json
@@ -75,6 +80,7 @@ output/
 
 # ZCode local session artifacts
 .zcode/
+.impeccable/
 
 # Backup files
 *.bak

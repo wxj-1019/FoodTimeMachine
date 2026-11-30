@@ -183,6 +183,11 @@ const ShareLinkModule = {
                 `;
             }).join('');
         } catch (e) {
+            // 未登录：在列表区给出登录引导，而不是裸露后端的“未认证”文案
+            if (e.requiresLogin) {
+                listEl.innerHTML = `<div style="color:var(--text-muted);font-size:12px;line-height:1.8;">${escapeHtml(t('loginRequired'))}<br><button type="button" class="btn btn-sm btn-primary" style="margin-top:6px" onclick="ShareLinkModule.close();openModal('auth')">${escapeHtml(t('loginRequiredAction'))}</button></div>`;
+                return;
+            }
             listEl.innerHTML = `<div style="color:var(--danger);font-size:12px;">${escapeHtml(e.message || '')}</div>`;
         }
     },

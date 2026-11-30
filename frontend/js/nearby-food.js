@@ -145,7 +145,22 @@ const NearbyFood = {
                 this.setStatus(result.error || t('nearbyNone'));
             }
         } catch (e) {
-            this.setStatus(`${t('nearbyReqFailed')}: ${e.message}`);
+            // 未登录：给出明确的登录引导，而不是裸露后端的“未认证”文案，也不能显示“附近暂无发现”（根本没搜）
+            if (e.requiresLogin) {
+                this.pois = [];
+                const container = document.getElementById('nearby-results');
+                if (container) {
+                    container.innerHTML = `
+                        <div style="text-align:center; padding: 40px 0; color: var(--text-muted); font-size: 13px; line-height: 1.8;">
+                            <span data-icon="key"></span><br>${escapeHtml(t('loginRequired'))}<br>
+                            <button type="button" class="btn btn-sm btn-primary" style="margin-top:12px" onclick="NearbyFood.close();openModal('auth')">${escapeHtml(t('loginRequiredAction'))}</button>
+                        </div>`;
+                    if (window.AppIcons) AppIcons.renderAll(container);
+                }
+                this.setStatus('');
+            } else {
+                this.setStatus(`${t('nearbyReqFailed')}: ${e.message}`);
+            }
         } finally {
             this.loading = false;
         }

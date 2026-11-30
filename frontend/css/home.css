@@ -205,6 +205,10 @@
 .search-item { padding: 12px 14px; cursor: pointer; color: var(--text-sec); border-bottom: 1px solid var(--border); }
 .search-item:last-child { border-bottom: 0; }
 .search-item:hover, .search-item.active { background: var(--primary-soft); color: var(--text); }
+/* 地点搜索未登录时的登录引导行：不是可选项，不参与方向键导航 */
+.search-item-login { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 12px 14px; color: var(--text-muted); font-size: 13px; cursor: default; }
+.btn-link { border: 0; background: transparent; color: var(--primary); font-weight: 600; cursor: pointer; padding: 6px 8px; min-height: 44px; border-radius: var(--radius-xs); }
+.btn-link:hover { background: var(--primary-soft); }
 .stats-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 12px; margin: 16px 0; }
 .stat-card { padding: 18px; border: 1px solid var(--border); border-radius: 18px; background: var(--bg-card); }
 .stat-card .stat-value { display: block; font-family: var(--font-display); font-size: 28px; color: var(--text); }

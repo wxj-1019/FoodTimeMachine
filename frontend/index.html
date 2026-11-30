@@ -1485,9 +1485,16 @@
                 const err = new Error(data?.error || `HTTP ${response.status}`);
                 err.status = response.status;
                 err.data = data;
+                // 非登录/注册接口返回 401 → 标记为“需要登录”，供调用方给出登录引导而非裸露错误文案
+                err.requiresLogin = response.status === 401 && !/\/api\/auth\//.test(path);
                 throw err;
             }
             return data;
+        }
+
+        // 判断错误是否为“需要登录”，并返回统一的登录引导文案
+        function loginRequiredMessage(e) {
+            return !!(e && e.requiresLogin) ? t('loginRequired') : null;
         }
 
         async function loadRecords() {
@@ -2806,7 +2813,19 @@
                 if (result.success && pois.length) renderLocationSuggestions(pois, session);
                 else hideLocationSuggestions();
             } catch (error) {
-                if (isFreshLocationSearch(session, sequence, query)) hideLocationSuggestions();
+                if (!isFreshLocationSearch(session, sequence, query)) return;
+                // 未登录：不再静默，在下拉列表里给出登录引导（不作为可选项，不参与方向键导航）
+                if (loginRequiredMessage(error)) {
+                    const el = document.getElementById('search-results');
+                    window._results = [];
+                    activeLocationOption = -1;
+                    el.innerHTML = `<div class="search-item-login" role="status">${escapeHtml(t('loginRequired'))} <button type="button" class="btn-link" onclick="openModal('auth')">${escapeHtml(t('loginRequiredAction'))}</button></div>`;
+                    el.hidden = false;
+                    el.classList.add('active');
+                    document.getElementById('input-location').setAttribute('aria-expanded', 'false');
+                    return;
+                }
+                hideLocationSuggestions();
             }
         }
         function selectLocation(i) {
