@@ -8,7 +8,10 @@ import time
 import json
 import io
 import hashlib
+import shutil
+import tempfile
 import zipfile
+from datetime import datetime
 from urllib.parse import urlsplit
 from flask import Blueprint, request, jsonify, g, send_file
 
@@ -20,6 +23,49 @@ from backend.helpers import (
 from backend.database import create_storage
 
 admin_bp = Blueprint('admin', __name__)
+
+
+def _is_true_flag(value):
+    """解析 dry_run 等布尔开关：兼容 bool、0/1 与常见真值字符串。"""
+    if isinstance(value, bool):
+        return value
+    if isinstance(value, (int, float)):
+        return value == 1
+    return str(value or '').strip().lower() in ('1', 'true', 'yes')
+
+
+def _parse_iso_datetime(value):
+    """解析存储层的 ISO 时间；无法解析时返回 None。"""
+    if not isinstance(value, str) or not value.strip():
+        return None
+    text = value.strip()
+    if text.endswith('Z'):
+        text = text[:-1] + '+00:00'
+    try:
+        parsed = datetime.fromisoformat(text)
+    except (TypeError, ValueError):
+        return None
+    if parsed.tzinfo is None:
+        parsed = parsed.astimezone()
+    return parsed
+
+
+def _media_asset_age_seconds(created_at, filepath):
+    """优先用登记时间计算媒体年龄；登记时间无效时回退到文件 mtime。"""
+    now = datetime.now().astimezone()
+    parsed = _parse_iso_datetime(created_at)
+    if parsed is not None:
+        try:
+            return (now - parsed.astimezone()).total_seconds()
+        except (OverflowError, OSError):
+            return None
+    if filepath:
+        try:
+            return time.time() - os.stat(filepath).st_mtime
+        except OSError:
+            return None
+    return None
+
 
 
 # 上传文件由服务端生成名称。备份与恢复共用同一套白名单，避免把 URL、
@@ -641,10 +687,120 @@ def admin_backup_full():
     )
 
 
+def _restore_dry_run_summary(store, plan, user_id, upload_folder):
+    """在不写入任何数据/文件的前提下，按现有存储状态生成恢复预览统计。"""
+    records_create, records_update, records_skip, conflicts = [], [], [], []
+    for record in plan['records']:
+        record_id = record['id']
+        existing = store.get(record_id, user_id) if hasattr(store, 'get') else None
+        if existing is None:
+            records_create.append(record_id)
+            continue
+        expected_rev = record.get('revision')
+        current_rev = existing.get('revision') or 1
+        if expected_rev is not None and (
+            type(expected_rev) is not int or expected_rev != current_rev
+        ):
+            records_skip.append(record_id)
+            conflicts.append({
+                'id': record_id,
+                'supplied_revision': expected_rev,
+                'current_revision': current_rev,
+            })
+        else:
+            records_update.append(record_id)
+
+    existing_features = {}
+    if user_id and hasattr(store, 'get_user_features'):
+        existing_features = store.get_user_features(user_id) or {}
+    features_create = [key for key in plan['features'] if key not in existing_features]
+    features_update = [key for key in plan['features'] if key in existing_features]
+
+    existing_expenses = set()
+    if user_id and hasattr(store, 'list_expenses'):
+        existing_expenses = {
+            expense.get('id') for expense in store.list_expenses(owner_id=user_id)
+        }
+    expenses_create = [
+        expense['id'] for expense in plan['expenses'] if expense['id'] not in existing_expenses
+    ]
+    expenses_skip = [
+        expense['id'] for expense in plan['expenses'] if expense['id'] in existing_expenses
+    ]
+
+    supports_shares = (
+        bool(user_id) and hasattr(store, 'create_share_link')
+        and hasattr(store, 'get_share_link')
+    )
+    shares_create, shares_skip = [], []
+    for link in plan['share_links']:
+        token = link['token']
+        if supports_shares and not store.get_share_link(token):
+            shares_create.append(token)
+        else:
+            shares_skip.append(token)
+
+    # 只有会被实际创建/更新的记录才会触发对同名媒体的覆盖。
+    would_restore_ids = set(records_create) | set(records_update)
+    referenced = _record_media_filenames([
+        record for record in plan['records'] if record['id'] in would_restore_ids
+    ])
+    media_publish, media_fill_missing, media_skip = [], [], []
+    for descriptor in plan['media']:
+        filename = descriptor['name']
+        if not os.path.exists(os.path.join(upload_folder, filename)):
+            media_fill_missing.append(filename)
+        elif filename in referenced:
+            media_publish.append(filename)
+        else:
+            media_skip.append(filename)
+
+    return {
+        'records': {
+            'would_create': len(records_create),
+            'would_update': len(records_update),
+            'would_skip': len(records_skip),
+            'conflicts': conflicts,
+        },
+        'features': {
+            'would_create': len(features_create),
+            'would_update': len(features_update),
+        },
+        'expenses': {
+            'would_create': len(expenses_create),
+            'would_skip': len(expenses_skip),
+        },
+        'share_links': {
+            'would_create': len(shares_create),
+            'would_skip': len(shares_skip),
+        },
+        'media': {
+            'would_publish': len(media_publish),
+            'would_fill_missing': len(media_fill_missing),
+            'would_skip': len(media_skip),
+        },
+        'details': {
+            'records': {
+                'would_create': records_create,
+                'would_update': records_update,
+                'would_skip': records_skip,
+            },
+            'features': {'would_create': features_create, 'would_update': features_update},
+            'expenses': {'would_create': expenses_create, 'would_skip': expenses_skip},
+            'share_links': {'would_create': shares_create, 'would_skip': shares_skip},
+            'media': {
+                'would_publish': media_publish,
+                'would_fill_missing': media_fill_missing,
+                'would_skip': media_skip,
+            },
+        },
+    }
+
+
 @admin_bp.route('/api/admin/restore/full', methods=['POST'])
 @require_admin
 def admin_restore_full():
-    """预检整个备份后恢复数据与本地媒体；运行期写入仍非跨资源事务。"""
+    """预检整个备份后恢复数据与本地媒体；支持 dry_run，媒体先写入暂存目录再发布。"""
     if 'file' not in request.files:
         return jsonify({'error': '缺少备份文件'}), 400
     file = request.files['file']
@@ -653,34 +809,75 @@ def admin_restore_full():
 
     user = g.current_user
     user_id = user['user_id'] if user else None
+    dry_run = _is_true_flag(request.args.get('dry_run'))
 
+    # 读取文件与整包预检失败仍属于“未开始恢复”，保持 400 且不产生任何写入。
     try:
         content = file.read()
-        with zipfile.ZipFile(io.BytesIO(content), 'r') as zf:
-            # 此调用完成所有 CRC、JSON、manifest 数量与媒体哈希检查后才允许目标写入。
-            plan = _preflight_full_restore(zf)
+        archive = zipfile.ZipFile(io.BytesIO(content), 'r')
+    except Exception as exc:
+        return jsonify({'error': f'解压、预检或恢复备份失败: {str(exc)}'}), 400
 
-            # 延迟到预检通过后获取 store，避免无效归档触发目标 schema/目录写入。
+    try:
+        try:
+            plan = _preflight_full_restore(archive)
+        except Exception as exc:
+            return jsonify({'error': f'解压、预检或恢复备份失败: {str(exc)}'}), 400
+
+        # 预检通过后才允许进入运行期；以下异常统一返回 500 + 已积累的真实进度。
+        records_restored = 0
+        features_restored = 0
+        expenses_restored = 0
+        share_links_restored = 0
+        media_restored = 0
+        media_skipped_existing = 0
+        skipped_records = []
+        skipped_features = []
+        skipped_expenses = []
+        skipped_share_links = []
+        staged_names = []
+        published_names = set()
+        intentionally_skipped_names = set()
+        restored_records = []
+        stage = 'load_store'
+        staging_dir = None
+
+        try:
             store = get_record_store()
             import backend.helpers as helpers
             upload_folder = helpers.UPLOAD_FOLDER
 
-            # 恢复媒体实体文件。描述符对应的成员已在预检中验证大小和 SHA-256。
-            media_restored = 0
-            if plan['media']:
-                os.makedirs(upload_folder, exist_ok=True)
+            if dry_run:
+                stage = 'dry_run'
+                summary = _restore_dry_run_summary(store, plan, user_id, upload_folder)
+                return jsonify({
+                    'success': True,
+                    'dry_run': True,
+                    'message': '恢复预演完成：未写入任何数据库或媒体文件',
+                    'checksum_status': plan['checksum_status'],
+                    'missing_media': plan['missing_media'],
+                    'records': summary['records'],
+                    'features': summary['features'],
+                    'expenses': summary['expenses'],
+                    'share_links': summary['share_links'],
+                    'media': summary['media'],
+                    'details': summary['details'],
+                })
+
+            # 先把所有媒体流式写入 uploads 内的暂存目录，避免数据库失败时留下半套媒体。
+            stage = 'staging_media'
+            os.makedirs(upload_folder, exist_ok=True)
+            staging_dir = tempfile.mkdtemp(prefix='.restore-', dir=upload_folder)
             for descriptor in plan['media']:
                 filename = descriptor['name']
-                target_path = os.path.join(upload_folder, filename)
-                with open(target_path, 'wb') as target:
-                    target.write(zf.read(descriptor['archive']))
-                if hasattr(store, 'register_media_asset') and user_id:
-                    store.register_media_asset(filename, user_id)
-                media_restored += 1
+                staged_path = os.path.join(staging_dir, filename)
+                with archive.open(descriptor['archive'], 'r') as source:
+                    with open(staged_path, 'wb') as target:
+                        shutil.copyfileobj(source, target)
+                staged_names.append(filename)
 
             # 现有记录必须走 update（只更新），新记录才走 create（只插入）。
-            records_restored = 0
-            skipped_records = []
+            stage = 'records'
             for record in plan['records']:
                 record_id = record['id']
                 existing = store.get(record_id, user_id)
@@ -696,9 +893,9 @@ def admin_restore_full():
                     skipped_records.append(record_id)
                     continue
                 records_restored += 1
+                restored_records.append(result)
 
-            features_restored = 0
-            skipped_features = []
+            stage = 'features'
             if hasattr(store, 'save_user_feature') and user_id:
                 for key, value in plan['features'].items():
                     store.save_user_feature(user_id, key, value)
@@ -707,8 +904,7 @@ def admin_restore_full():
                 skipped_features = list(plan['features'])
 
             # 已存在的费用不覆盖，且所有跳过项都显式返回。
-            expenses_restored = 0
-            skipped_expenses = []
+            stage = 'expenses'
             if user_id and hasattr(store, 'list_expenses') and hasattr(store, 'create_expense'):
                 existing_expenses = {
                     expense.get('id') for expense in store.list_expenses(owner_id=user_id)
@@ -732,8 +928,7 @@ def admin_restore_full():
                 skipped_expenses = [expense['id'] for expense in plan['expenses']]
 
             # 保留令牌与密码哈希；包括已撤销链接在内的已有令牌不复活、不覆盖。
-            share_links_restored = 0
-            skipped_share_links = []
+            stage = 'share_links'
             if (
                 user_id and hasattr(store, 'create_share_link')
                 and hasattr(store, 'get_share_link')
@@ -754,31 +949,240 @@ def admin_restore_full():
             else:
                 skipped_share_links = [link['token'] for link in plan['share_links']]
 
-        partial = bool(
-            plan['missing_media'] or skipped_records or skipped_features
-            or skipped_expenses or skipped_share_links
-        )
-        if partial:
-            message = '恢复已执行，但存在缺失媒体或跳过项，请核对恢复结果'
-        elif plan['checksum_status'] == 'verified':
-            message = '全量数据与本地媒体恢复完成，媒体校验通过'
-        else:
-            message = '恢复完成；旧版备份未提供媒体校验和'
-        return jsonify({
-            'success': True,
-            'message': message,
-            'partial': partial,
-            'checksum_status': plan['checksum_status'],
-            'records_restored': records_restored,
-            'features_restored': features_restored,
-            'expenses_restored': expenses_restored,
-            'share_links_restored': share_links_restored,
-            'media_restored': media_restored,
-            'missing_media': plan['missing_media'],
-            'skipped_records': skipped_records,
-            'skipped_features': skipped_features,
-            'skipped_expenses': skipped_expenses,
-            'skipped_share_links': skipped_share_links,
-        })
+            # 数据库写入成功后才发布媒体：被恢复记录引用、或目标缺失的文件才替换；
+            # 其余同名文件（及其缩略图缓存）保持原样，并计为 media_skipped_existing。
+            stage = 'publishing_media'
+            restored_media_filenames = _record_media_filenames(restored_records)
+            for descriptor in plan['media']:
+                filename = descriptor['name']
+                staged_path = os.path.join(staging_dir, filename)
+                final_path = os.path.join(upload_folder, filename)
+                if filename not in restored_media_filenames and os.path.exists(final_path):
+                    media_skipped_existing += 1
+                    intentionally_skipped_names.add(filename)
+                    continue
+                stage = 'publishing_media'
+                os.replace(staged_path, final_path)
+                published_names.add(filename)
+                if hasattr(store, 'register_media_asset') and user_id:
+                    stage = 'register_media'
+                    store.register_media_asset(filename, user_id)
+                media_restored += 1
+
+            partial = bool(
+                plan['missing_media'] or skipped_records or skipped_features
+                or skipped_expenses or skipped_share_links
+            )
+            if partial:
+                message = '恢复已执行，但存在缺失媒体或跳过项，请核对恢复结果'
+            elif plan['checksum_status'] == 'verified':
+                message = '全量数据与本地媒体恢复完成，媒体校验通过'
+            else:
+                message = '恢复完成；旧版备份未提供媒体校验和'
+            return jsonify({
+                'success': True,
+                'dry_run': False,
+                'message': message,
+                'partial': partial,
+                'checksum_status': plan['checksum_status'],
+                'records_restored': records_restored,
+                'features_restored': features_restored,
+                'expenses_restored': expenses_restored,
+                'share_links_restored': share_links_restored,
+                'media_restored': media_restored,
+                'media_skipped_existing': media_skipped_existing,
+                'missing_media': plan['missing_media'],
+                'skipped_records': skipped_records,
+                'skipped_features': skipped_features,
+                'skipped_expenses': skipped_expenses,
+                'skipped_share_links': skipped_share_links,
+                'staged_not_published': [],
+            })
+        except Exception as exc:
+            staged_not_published = [
+                name for name in staged_names
+                if name not in published_names and name not in intentionally_skipped_names
+            ]
+            return jsonify({
+                'success': False,
+                'partial': True,
+                'error': f'恢复执行失败: {str(exc)}',
+                'stage': stage,
+                'dry_run': dry_run,
+                'checksum_status': plan['checksum_status'],
+                'records_restored': records_restored,
+                'features_restored': features_restored,
+                'expenses_restored': expenses_restored,
+                'share_links_restored': share_links_restored,
+                'media_restored': media_restored,
+                'media_skipped_existing': media_skipped_existing,
+                'missing_media': plan['missing_media'],
+                'skipped_records': skipped_records,
+                'skipped_features': skipped_features,
+                'skipped_expenses': skipped_expenses,
+                'skipped_share_links': skipped_share_links,
+                'staged_not_published': staged_not_published,
+            }), 500
+        finally:
+            if staging_dir:
+                shutil.rmtree(staging_dir, ignore_errors=True)
+    finally:
+        archive.close()
+
+
+@admin_bp.route('/api/admin/media/reclaim', methods=['POST'])
+@require_admin
+def admin_media_reclaim():
+    """回收不再被任何记录引用、且超过保护期的本地媒体与缩略图缓存。
+
+    默认只做预演；真实删除前会再次检查引用关系，单项失败只记录并继续，绝不抛出。
+    """
+    import backend.helpers as helpers
+
+    data = request.get_json(silent=True) or {}
+    dry_run = _is_true_flag(request.args.get('dry_run', data.get('dry_run')))
+
+    default_age_days = helpers._env_int('MEDIA_ORPHAN_MIN_AGE_DAYS', 7)
+    age_raw = request.args.get('min_age_days')
+    if age_raw is None:
+        age_raw = data.get('min_age_days')
+    try:
+        min_age_days = int(age_raw) if age_raw not in (None, '') else default_age_days
+    except (TypeError, ValueError):
+        min_age_days = default_age_days
+    min_age_days = max(0, min_age_days)
+    min_age_seconds = min_age_days * 86400
+
+    store = get_record_store()
+    try:
+        assets = store.list_media_assets() if hasattr(store, 'list_media_assets') else []
     except Exception as exc:
-        return jsonify({'error': f'解压、预检或恢复备份失败: {str(exc)}'}), 400
+        return jsonify({
+            'success': False,
+            'error': f'读取媒体登记失败: {str(exc)}',
+            'dry_run': dry_run,
+            'min_age_days': min_age_days,
+            'candidates': 0,
+            'results': [],
+            'would_delete_count': 0,
+            'deleted_count': 0,
+            'bytes_reclaimable': 0,
+            'bytes_reclaimed': 0,
+            'errors': 0,
+        }), 500
+
+    results = []
+    would_delete_count = 0
+    deleted_count = 0
+    bytes_reclaimable = 0
+    bytes_reclaimed = 0
+    error_count = 0
+
+    def record(filename, status, reason=None, detail=None):
+        results.append({
+            'filename': filename,
+            'status': status,
+            'reason': reason,
+            'detail': detail,
+        })
+
+    for asset in assets:
+        filename = asset.get('filename')
+        owner_id = asset.get('owner_id')
+        try:
+            filepath = helpers._safe_local_upload_path(filename)
+            if not filepath:
+                record(filename, 'skipped', 'unsafe_name', '登记名不是上传目录内的安全文件名')
+                continue
+
+            age_seconds = _media_asset_age_seconds(asset.get('created_at'), filepath)
+            if age_seconds is None:
+                record(filename, 'skipped', 'unknown_age', '缺少有效的登记时间或文件时间')
+                continue
+            if age_seconds < min_age_seconds:
+                record(filename, 'skipped', 'too_new', f'age_seconds={int(age_seconds)}')
+                continue
+
+            # 只有明确返回 False 才允许删除；True 或查询异常都保留文件。
+            try:
+                referenced = store.media_is_referenced(filename)
+            except Exception as exc:
+                error_count += 1
+                record(filename, 'error', 'reference_check_failed', str(exc))
+                continue
+            if referenced is not False:
+                record(filename, 'skipped', 'referenced', '媒体仍被记录或分享引用')
+                continue
+
+            thumb_path = helpers._thumbnail_cache_path(filename)
+            original_size = 0
+            thumbnail_size = 0
+            try:
+                if os.path.isfile(filepath):
+                    original_size = os.path.getsize(filepath)
+                if thumb_path and os.path.isfile(thumb_path):
+                    thumbnail_size = os.path.getsize(thumb_path)
+            except OSError:
+                pass
+            asset_bytes = original_size + thumbnail_size
+
+            would_delete_count += 1
+            bytes_reclaimable += asset_bytes
+
+            if dry_run:
+                record(filename, 'would_delete', None, f'bytes={asset_bytes}')
+                continue
+
+            # 列表生成到真正删除之间可能新增引用，删除前立即复查一次。
+            try:
+                recheck = store.media_is_referenced(filename)
+            except Exception as exc:
+                error_count += 1
+                record(filename, 'error', 'reference_check_failed', str(exc))
+                continue
+            if recheck is not False:
+                record(filename, 'skipped', 'referenced', '删除前复查发现仍被引用')
+                continue
+
+            original_missing = not os.path.isfile(filepath)
+            if not original_missing:
+                try:
+                    os.remove(filepath)
+                except OSError as exc:
+                    error_count += 1
+                    record(filename, 'error', 'delete_failed', str(exc))
+                    continue
+            helpers._delete_cached_thumbnail(filename)
+            bytes_reclaimed += asset_bytes
+
+            try:
+                if not owner_id:
+                    raise ValueError('媒体登记缺少 owner_id')
+                store.unregister_media_asset(filename, owner_id)
+            except Exception as exc:
+                error_count += 1
+                record(filename, 'error', 'unregister_failed', str(exc))
+                continue
+
+            deleted_count += 1
+            record(
+                filename, 'deleted',
+                'missing_original' if original_missing else None,
+                f'bytes={asset_bytes}',
+            )
+        except Exception as exc:
+            error_count += 1
+            record(filename, 'error', 'unexpected_error', str(exc))
+
+    return jsonify({
+        'success': True,
+        'dry_run': dry_run,
+        'min_age_days': min_age_days,
+        'candidates': len(assets),
+        'results': results,
+        'would_delete_count': would_delete_count,
+        'deleted_count': deleted_count,
+        'bytes_reclaimable': bytes_reclaimable,
+        'bytes_reclaimed': bytes_reclaimed,
+        'errors': error_count,
+    })

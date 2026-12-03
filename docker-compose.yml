@@ -26,13 +26,29 @@ services:
       - STORAGE_PROVIDER=${STORAGE_PROVIDER:-local}
       - AMAP_KEY=${AMAP_KEY:-}
       - JWT_SECRET_KEY=${JWT_SECRET_KEY:-}
+      - RATELIMIT_STORAGE_URI=redis://redis:6379/0
       - BEHIND_PROXY=${BEHIND_PROXY:-true}
+    depends_on:
+      redis:
+        condition: service_healthy
     restart: unless-stopped
     healthcheck:
       test: ["CMD", "curl", "-f", "http://localhost:5000/api/health"]
       interval: 30s
       timeout: 3s
       retries: 3
+
+  # 限流存储：多 worker / 单进程容器都用 Redis 保持跨进程计数一致
+  redis:
+    image: redis:7-alpine
+    container_name: footprint-redis
+    command: ["redis-server", "--save", "", "--appendonly", "no"]
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
 
   # Nginx反向代理（可选）
   nginx:

@@ -98,7 +98,7 @@ const NearbyFood = {
         );
     },
 
-    /** 获取当前生效的 Leaflet 地图实例（index.html 引擎优先，map.js 引擎兜底） */
+    /** 获取当前生效的 Leaflet 地图实例（主页面按需加载的引擎） */
     getActiveMap() {
         return window.leafletMapInstance || window.mapInstance || null;
     },
@@ -253,27 +253,35 @@ const NearbyFood = {
     },
 
     /** 在主地图查看该店位置 */
-    viewOnMap(i) {
+    async viewOnMap(i) {
         const poi = this.pois[i];
         if (!poi || poi.latitude === null) return;
         this.close();
         // 先展开主地图，让移动端有可用的地图容器。
         showMainMap();
-        const map = this.getActiveMap();
-        if (map) {
-            if (window.AppMotion?.reduced) map.setView([poi.latitude, poi.longitude], 15, { animate: false });
-            else map.flyTo([poi.latitude, poi.longitude], 15, { duration: 1.2 });
-            // 放置临时标记
-            if (this._tempMarker) map.removeLayer(this._tempMarker);
-            this._tempMarker = L.marker([poi.latitude, poi.longitude], {
-                icon: L.divIcon({
-                    html: '<div style="width:14px;height:14px;border-radius:50%;background:var(--primary);border:3px solid #fff;box-shadow:0 2px 8px rgba(0,0,0,0.4);"></div>',
-                    className: '',
-                    iconSize: [20, 20]
-                })
-            }).addTo(map).bindPopup(`<b>${escapeHtml(poi.name)}</b><br>${escapeHtml(poi.address || '')}`);
-            this._tempMarker.openPopup();
+        if (typeof window.ensureMainMapReady === 'function') {
+            let ready = false;
+            try {
+                ready = await window.ensureMainMapReady();
+            } catch (_) {
+                ready = false;
+            }
+            if (!ready) return;
         }
+        const map = window.leafletMapInstance;
+        if (!map || typeof L === 'undefined') return;
+        if (window.AppMotion?.reduced) map.setView([poi.latitude, poi.longitude], 15, { animate: false });
+        else map.flyTo([poi.latitude, poi.longitude], 15, { duration: 1.2 });
+        // 放置临时标记
+        if (this._tempMarker) map.removeLayer(this._tempMarker);
+        this._tempMarker = L.marker([poi.latitude, poi.longitude], {
+            icon: L.divIcon({
+                html: '<div style="width:14px;height:14px;border-radius:50%;background:var(--primary);border:3px solid #fff;box-shadow:0 2px 8px rgba(0,0,0,0.4);"></div>',
+                className: '',
+                iconSize: [20, 20]
+            })
+        }).addTo(map).bindPopup(`<b>${escapeHtml(poi.name)}</b><br>${escapeHtml(poi.address || '')}`);
+        this._tempMarker.openPopup();
         toast(`${t('nearbyLocated')}: ${poi.name}`);
     },
 

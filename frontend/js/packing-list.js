@@ -76,9 +76,7 @@ const PackingListModule = {
             this.saveData(data);
             this.renderBody();
             if (this.calcProgress(data).isAllDone) {
-                if (typeof confetti === 'function') {
-                    confetti({ particleCount: 70, spread: 80, origin: { y: 0.6 } });
-                }
+                window.AppMotion?.celebrate({ particleCount: 70, spread: 80, origin: { y: 0.6 } });
                 toast('🎉 行李全量齐备，随时准备出发！');
             }
         }

@@ -4,7 +4,10 @@
 """
 
 import io
+import logging
 import os
+import re
+import uuid
 
 # 在所有依赖环境变量的子模块加载前加载 .env
 try:
@@ -17,6 +20,12 @@ from flask import Flask, request, jsonify, send_file, send_from_directory, g
 from flask_cors import CORS
 from flask_limiter import Limiter
 from flask_limiter.util import get_remote_address
+from werkzeug.exceptions import HTTPException
+
+try:
+    from limits.storage import storage_from_string
+except Exception:  # pragma: no cover - limits 随 flask-limiter 安装
+    storage_from_string = None
 
 from backend.auth import get_current_user
 from backend.helpers import (
@@ -26,6 +35,33 @@ from backend.helpers import (
 )
 from backend.database import create_record_store
 from backend.routes import register_blueprints
+
+
+logger = logging.getLogger(__name__)
+
+REQUEST_ID_PATTERN = re.compile(r'^[A-Za-z0-9._-]{8,64}$')
+
+
+def _resolve_rate_limit_storage(uri: str) -> str:
+    """校验限流存储：不可用时回退到 memory://，避免错误配置导致应用无法启动。"""
+    configured = (uri or '').strip() or 'memory://'
+    if configured == 'memory://':
+        return configured
+    try:
+        if storage_from_string is None:
+            raise RuntimeError('limits 未安装存储后端')
+        storage = storage_from_string(configured)
+        if storage.check():
+            return configured
+        logger.warning('限流存储 %s 检查未通过，已回退到 memory://', configured)
+    except Exception as exc:
+        logger.warning('限流存储 %s 不可用（%s），已回退到 memory://', configured, exc)
+    return 'memory://'
+
+
+def _registration_enabled() -> bool:
+    return os.environ.get('ALLOW_REGISTRATION', 'true').lower() in ('true', '1', 'yes')
+
 
 
 def _cors_origins():
@@ -63,13 +99,47 @@ def create_app():
             pass
 
     # 速率限制（默认内存存储，支持通过 RATELIMIT_STORAGE_URI 扩展为 Redis）
-    storage_uri = os.environ.get('RATELIMIT_STORAGE_URI', 'memory://')
+    configured_storage = os.environ.get('RATELIMIT_STORAGE_URI', 'memory://')
+    storage_uri = _resolve_rate_limit_storage(configured_storage)
     limiter = Limiter(
         app=app,
         key_func=get_remote_address,
         default_limits=["200 per minute"],
         storage_uri=storage_uri,
     )
+
+    if os.environ.get('FLASK_ENV', '').lower() == 'production' and _registration_enabled():
+        app.logger.warning(
+            '生产环境仍开放公开注册：建号完成后建议设置 ALLOW_REGISTRATION=false 防止陌生人注册'
+        )
+
+    # 请求 ID：接受网关传入的合法值（8-64 位），否则生成新的；响应原样回显。
+    @app.before_request
+    def attach_request_id():
+        incoming = request.headers.get('X-Request-ID', '').strip()
+        g.request_id = incoming if REQUEST_ID_PATTERN.fullmatch(incoming) else uuid.uuid4().hex
+        return None
+
+    @app.after_request
+    def echo_request_id(response):
+        request_id = getattr(g, 'request_id', None)
+        if request_id:
+            response.headers['X-Request-ID'] = request_id
+        return response
+
+    @app.errorhandler(Exception)
+    def handle_unexpected_error(error):
+        """未处理异常：HTTPException 保持原样；其余记录 request_id 并返回 500。"""
+        if isinstance(error, HTTPException):
+            return error
+        request_id = getattr(g, 'request_id', None) or uuid.uuid4().hex
+        app.logger.exception('未处理异常 request_id=%s: %s', request_id, error)
+        if app.config.get('TESTING'):
+            raise error
+        if request.path.startswith('/api/'):
+            return jsonify({'error': '服务器内部错误', 'code': 500, 'request_id': request_id}), 500
+        return '服务器内部错误', 500
+
 
     # 现代基础安全响应头
     @app.after_request

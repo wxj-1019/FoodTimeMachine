@@ -70,7 +70,7 @@ jobs:
           POSTGRES_TEST_PASSWORD: postgres
           POSTGRES_TEST_ADMIN_DB: postgres
           POSTGRES_TEST_SSLMODE: disable
-        run: pytest tests/test_postgres.py -m postgres -v
+        run: pytest tests/test_postgres.py tests/test_postgres_recovery.py -m postgres -v
 
   e2e:
     runs-on: ubuntu-latest

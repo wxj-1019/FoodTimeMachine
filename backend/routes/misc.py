@@ -4,6 +4,7 @@
 """
 import uuid
 import os
+import shutil
 from datetime import datetime
 from flask import Blueprint, request, jsonify, g
 
@@ -46,14 +47,41 @@ def get_stats():
     })
 
 
+def _probe_upload_folder(folder: str) -> None:
+    """写入并立即删除探针文件；失败时抛出 OSError。"""
+    os.makedirs(folder, exist_ok=True)
+    probe_path = os.path.join(folder, f'.health-{uuid.uuid4().hex}.tmp')
+    try:
+        with open(probe_path, 'w', encoding='utf-8') as probe:
+            probe.write('ok')
+            probe.flush()
+            os.fsync(probe.fileno())
+    finally:
+        try:
+            os.remove(probe_path)
+        except OSError:
+            pass
+
+
 @misc_bp.route('/api/health', methods=['GET'])
 def health_check():
-    """健康检查接口（无需认证，供容器探针使用）：只暴露状态，并真实探活存储。"""
+    """健康检查接口（无需认证，供容器探针使用）：只暴露状态，并真实探活存储与上传目录。"""
     try:
         healthy = get_record_store().health()
     except Exception:
         healthy = False
     if not healthy:
+        return jsonify({'status': 'error'}), 503
+
+    # 延迟引用 backend.helpers：测试会按用例 monkeypatch UPLOAD_FOLDER。
+    from backend import helpers
+    try:
+        _probe_upload_folder(helpers.UPLOAD_FOLDER)
+        min_free_mb = helpers._env_int('MIN_FREE_DISK_MB', 200)
+        free_bytes = shutil.disk_usage(helpers.UPLOAD_FOLDER).free
+        if free_bytes < min_free_mb * 1024 * 1024:
+            return jsonify({'status': 'error'}), 503
+    except Exception:
         return jsonify({'status': 'error'}), 503
     return jsonify({'status': 'ok'})
 

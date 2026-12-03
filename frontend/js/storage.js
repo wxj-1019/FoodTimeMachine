@@ -5,14 +5,26 @@
  * - SyncEngine: 离线 Outbox 突变队列与后台自动重试同步。
  */
 
-// 入队时所属的账号：换账号登录后，避免把 A 的离线变更同步进 B 的空间（FootprintDB 与 SyncEngine 共用）
-function currentOwnerId() {
-    try {
-        const user = JSON.parse(localStorage.getItem('footprint_user') || 'null');
-        return (user && user.id) || null;
-    } catch {
-        return null;
-    }
+// 当前登录会话由页面注册：ownerId 只取页面内存中的 authState，不读 localStorage，
+// 保证“入队归属”和“实际发请求的 token”始终是同一个账号。
+let sessionProvider = null;
+function setSessionProvider(provider) {
+    sessionProvider = typeof provider === 'function' ? provider : null;
+}
+function activeSession() {
+    if (!sessionProvider) return {};
+    try { return sessionProvider() || {}; } catch { return {}; }
+}
+function activeOwnerId() {
+    const session = activeSession();
+    return session.ownerId ?? null;
+}
+// 归属比较必须严格：旧的无归属条目（ownerId 为空）只会在未登录时可见，登录后不再匹配任何账号。
+function ownsItem(item, ownerId = activeOwnerId()) {
+    return !!item && (item.ownerId ?? null) === (ownerId ?? null);
+}
+function visibleTo(items, ownerId = activeOwnerId()) {
+    return (items || []).filter(item => ownsItem(item, ownerId));
 }
 
 // ========== 1. IndexedDB 存储引擎 ==========
@@ -61,6 +73,23 @@ const FootprintDB = (() => {
         return initPromise;
     }
 
+    // 所有写入统一走这里：事务出错或被中止时 reject，不再把失败当成成功。
+    function runWrite(db, storeName, operation) {
+        return new Promise((resolve, reject) => {
+            let tx;
+            try {
+                tx = db.transaction(storeName, 'readwrite');
+                operation(tx.objectStore(storeName));
+            } catch (err) {
+                reject(err);
+                return;
+            }
+            tx.oncomplete = () => resolve(true);
+            tx.onerror = () => reject(tx.error || new Error('本地存储写入失败'));
+            tx.onabort = () => reject(tx.error || new Error('本地存储写入被中止'));
+        });
+    }
+
     async function getRecords() {
         const db = await openDB();
         if (!db) {
@@ -86,87 +115,48 @@ const FootprintDB = (() => {
     }
 
     async function saveRecord(record) {
-        if (!record || !record.id) return;
+        if (!record || !record.id) return false;
         const db = await openDB();
         if (!db) {
-            try {
-                const list = JSON.parse(localStorage.getItem('footprint_data') || '[]');
-                const idx = list.findIndex(r => r.id === record.id);
-                if (idx >= 0) list[idx] = record;
-                else list.unshift(record);
-                localStorage.setItem('footprint_data', JSON.stringify(list));
-            } catch (e) {
-                console.warn('[FootprintDB] localStorage 写入失败 (可能超出限额):', e);
-            }
-            return;
+            const list = JSON.parse(localStorage.getItem('footprint_data') || '[]');
+            const idx = list.findIndex(r => r.id === record.id);
+            if (idx >= 0) list[idx] = record;
+            else list.unshift(record);
+            localStorage.setItem('footprint_data', JSON.stringify(list));
+            return true;
         }
-
-        return new Promise((resolve) => {
-            try {
-                const tx = db.transaction('records', 'readwrite');
-                const store = tx.objectStore('records');
-                store.put(record);
-                tx.oncomplete = () => resolve(true);
-                tx.onerror = () => resolve(false);
-            } catch (err) {
-                console.warn('[FootprintDB] 保存 record 失败:', err);
-                resolve(false);
-            }
-        });
+        return runWrite(db, 'records', store => store.put(record));
     }
 
     async function saveRecords(recordsList) {
-        if (!Array.isArray(recordsList)) return;
+        if (!Array.isArray(recordsList)) return false;
         const db = await openDB();
         if (!db) {
-            try {
-                localStorage.setItem('footprint_data', JSON.stringify(recordsList));
-            } catch (e) {
-                console.warn('[FootprintDB] localStorage 写入失败:', e);
-            }
-            return;
+            localStorage.setItem('footprint_data', JSON.stringify(recordsList));
+            return true;
         }
-
-        return new Promise((resolve) => {
-            try {
-                const tx = db.transaction('records', 'readwrite');
-                const store = tx.objectStore('records');
-                store.clear();
-                for (const r of recordsList) {
-                    if (r && r.id) store.put(r);
-                }
-                tx.oncomplete = () => resolve(true);
-                tx.onerror = () => resolve(false);
-            } catch (err) {
-                console.warn('[FootprintDB] 批量保存 records 失败:', err);
-                resolve(false);
+        const saved = await runWrite(db, 'records', store => {
+            store.clear();
+            for (const r of recordsList) {
+                if (r && r.id) store.put(r);
             }
         });
+        if (saved) {
+            // 已落盘 IndexedDB 后清掉旧的 localStorage 副本，避免空相册刷新后被迁移逻辑“复活”。
+            try { localStorage.removeItem('footprint_data'); } catch {}
+        }
+        return saved;
     }
 
     async function deleteRecord(id) {
         const db = await openDB();
         if (!db) {
-            try {
-                const list = JSON.parse(localStorage.getItem('footprint_data') || '[]');
-                const filtered = list.filter(r => r.id !== id);
-                localStorage.setItem('footprint_data', JSON.stringify(filtered));
-            } catch {}
-            return;
+            const list = JSON.parse(localStorage.getItem('footprint_data') || '[]');
+            const filtered = list.filter(r => r.id !== id);
+            localStorage.setItem('footprint_data', JSON.stringify(filtered));
+            return true;
         }
-
-        return new Promise((resolve) => {
-            try {
-                const tx = db.transaction('records', 'readwrite');
-                const store = tx.objectStore('records');
-                store.delete(id);
-                tx.oncomplete = () => resolve(true);
-                tx.onerror = () => resolve(false);
-            } catch (err) {
-                console.warn('[FootprintDB] 删除 record 失败:', err);
-                resolve(false);
-            }
-        });
+        return runWrite(db, 'records', store => store.delete(id));
     }
 
     // 自动从 localStorage 无损迁移老数据至 IndexedDB
@@ -192,6 +182,81 @@ const FootprintDB = (() => {
     }
 
     // ========== Outbox 离线突变队列 ==========
+    // 读写始终基于完整队列（不能丢掉其他账号的条目），但对外只暴露当前登录会话的条目。
+    async function readOutboxStore() {
+        const db = await openDB();
+        if (!db) {
+            return { items: JSON.parse(localStorage.getItem('footprint_outbox') || '[]') };
+        }
+        return new Promise((resolve, reject) => {
+            let tx;
+            try {
+                tx = db.transaction('outbox', 'readonly');
+            } catch (err) {
+                reject(err);
+                return;
+            }
+            const req = tx.objectStore('outbox').getAll();
+            req.onsuccess = () => resolve({ items: req.result || [] });
+            req.onerror = () => reject(req.error || new Error('读取离线队列失败'));
+        });
+    }
+
+    // 单条写入：IndexedDB 下 put/delete 本身是原子的，不同条目的并发写不会互相覆盖。
+    async function putOutboxItem(item) {
+        const db = await openDB();
+        if (!db) {
+            // localStorage 降级路径：同步读改写，只在单标签页内安全。
+            const items = JSON.parse(localStorage.getItem('footprint_outbox') || '[]');
+            const idx = items.findIndex(entry => entry.id === item.id);
+            if (idx >= 0) items[idx] = item;
+            else items.push(item);
+            localStorage.setItem('footprint_outbox', JSON.stringify(items));
+            return true;
+        }
+        return runWrite(db, 'outbox', store => store.put(item));
+    }
+
+    // 在同一个 readwrite 事务内完成“读取 → 校验归属 → 写入/删除”，避免覆盖其他条目的并发更新。
+    async function mutateOutboxItem(id, mutate) {
+        const db = await openDB();
+        if (!db) {
+            const items = JSON.parse(localStorage.getItem('footprint_outbox') || '[]');
+            const idx = items.findIndex(entry => entry.id === id);
+            if (idx < 0 || !ownsItem(items[idx])) return false;
+            const next = mutate({ ...items[idx] });
+            if (next === false || next === undefined) return false;
+            if (next === null) items.splice(idx, 1);
+            else items[idx] = next;
+            localStorage.setItem('footprint_outbox', JSON.stringify(items));
+            return true;
+        }
+        return new Promise((resolve, reject) => {
+            let tx;
+            try {
+                tx = db.transaction('outbox', 'readwrite');
+            } catch (err) {
+                reject(err);
+                return;
+            }
+            const store = tx.objectStore('outbox');
+            const request = store.get(id);
+            let changed = false;
+            request.onsuccess = () => {
+                const current = request.result;
+                if (!current || !ownsItem(current)) return;
+                const next = mutate(current);
+                if (next === false || next === undefined) return;
+                if (next === null) store.delete(id);
+                else store.put(next);
+                changed = true;
+            };
+            tx.oncomplete = () => resolve(changed);
+            tx.onerror = () => reject(tx.error || new Error('离线队列写入失败'));
+            tx.onabort = () => reject(tx.error || new Error('离线队列写入被中止'));
+        });
+    }
+
     async function addToOutbox(mutation) {
         const item = {
             id: mutation.id || `outbox_${Date.now()}_${Math.random().toString(36).substr(2, 6)}`,
@@ -199,7 +264,7 @@ const FootprintDB = (() => {
             recordId: mutation.recordId || null,
             featureKey: mutation.featureKey || null,
             payload: mutation.payload || null,
-            ownerId: mutation.ownerId || currentOwnerId(),
+            ownerId: mutation.ownerId ?? activeOwnerId(),
             createdAt: mutation.createdAt || new Date().toISOString(),
             retryCount: mutation.retryCount || 0,
             status: mutation.status || 'pending', // 'pending' | 'failed'
@@ -207,123 +272,28 @@ const FootprintDB = (() => {
             lastAttemptAt: mutation.lastAttemptAt || null,
             conflict: mutation.conflict || null
         };
-
-        const db = await openDB();
-        if (!db) {
-            try {
-                const list = JSON.parse(localStorage.getItem('footprint_outbox') || '[]');
-                list.push(item);
-                localStorage.setItem('footprint_outbox', JSON.stringify(list));
-            } catch {}
-            return item;
-        }
-
-        return new Promise((resolve) => {
-            try {
-                const tx = db.transaction('outbox', 'readwrite');
-                tx.objectStore('outbox').put(item);
-                tx.oncomplete = () => resolve(item);
-                tx.onerror = () => resolve(item);
-            } catch {
-                resolve(item);
-            }
-        });
+        await putOutboxItem(item);
+        return item;
     }
 
     async function updateOutbox(item) {
-        const db = await openDB();
-        if (!db) {
-            try {
-                const list = JSON.parse(localStorage.getItem('footprint_outbox') || '[]');
-                const idx = list.findIndex(i => i.id === item.id);
-                if (idx >= 0) list[idx] = item;
-                else list.push(item);
-                localStorage.setItem('footprint_outbox', JSON.stringify(list));
-            } catch {}
-            return item;
-        }
-
-        return new Promise((resolve) => {
-            try {
-                const tx = db.transaction('outbox', 'readwrite');
-                tx.objectStore('outbox').put(item);
-                tx.oncomplete = () => resolve(item);
-                tx.onerror = () => resolve(item);
-            } catch {
-                resolve(item);
-            }
-        });
+        if (!ownsItem(item)) return item;
+        await mutateOutboxItem(item.id, () => item);
+        return item;
     }
 
     async function getPendingOutbox() {
-        const db = await openDB();
-        if (!db) {
-            try {
-                const all = JSON.parse(localStorage.getItem('footprint_outbox') || '[]');
-                return all.filter(i => i.status !== 'failed');
-            } catch {
-                return [];
-            }
-        }
-
-        return new Promise((resolve) => {
-            try {
-                const tx = db.transaction('outbox', 'readonly');
-                const req = tx.objectStore('outbox').getAll();
-                req.onsuccess = () => {
-                    const all = req.result || [];
-                    resolve(all.filter(i => i.status !== 'failed'));
-                };
-                req.onerror = () => resolve([]);
-            } catch {
-                resolve([]);
-            }
-        });
+        const { items } = await readOutboxStore();
+        return visibleTo(items).filter(i => i.status !== 'failed');
     }
 
     async function getAllOutbox() {
-        const db = await openDB();
-        if (!db) {
-            try {
-                return JSON.parse(localStorage.getItem('footprint_outbox') || '[]');
-            } catch {
-                return [];
-            }
-        }
-
-        return new Promise((resolve) => {
-            try {
-                const tx = db.transaction('outbox', 'readonly');
-                const req = tx.objectStore('outbox').getAll();
-                req.onsuccess = () => resolve(req.result || []);
-                req.onerror = () => resolve([]);
-            } catch {
-                resolve([]);
-            }
-        });
+        const { items } = await readOutboxStore();
+        return visibleTo(items);
     }
 
     async function removeOutbox(id) {
-        const db = await openDB();
-        if (!db) {
-            try {
-                const list = JSON.parse(localStorage.getItem('footprint_outbox') || '[]');
-                const filtered = list.filter(i => i.id !== id);
-                localStorage.setItem('footprint_outbox', JSON.stringify(filtered));
-            } catch {}
-            return;
-        }
-
-        return new Promise((resolve) => {
-            try {
-                const tx = db.transaction('outbox', 'readwrite');
-                tx.objectStore('outbox').delete(id);
-                tx.oncomplete = () => resolve(true);
-                tx.onerror = () => resolve(false);
-            } catch {
-                resolve(false);
-            }
-        });
+        return mutateOutboxItem(id, () => null);
     }
 
     async function getOutboxCount() {
@@ -370,6 +340,7 @@ const FootprintDB = (() => {
     }
 
     return {
+        setSessionProvider,
         openDB,
         getRecords,
         saveRecord,
@@ -515,72 +486,103 @@ const ImageCompressor = (() => {
 // ========== 3. 离线 Outbox 同步调度器 ==========
 const SyncEngine = (() => {
     let isSyncing = false;
+    let abortController = null;
+
+    // 登出 / 切换账号时调用：中止在途请求，后续条目留待原账号登录后再同步。
+    function abortFlush() {
+        if (abortController) {
+            try { abortController.abort(); } catch {}
+        }
+    }
+
+    async function getOutboxCountSafe() {
+        try { return await FootprintDB.getOutboxCount(); } catch { return 0; }
+    }
 
     async function flushOutbox(apiFetchImpl) {
         if (isSyncing) return { inProgress: true };
         if (typeof apiFetchImpl !== 'function') return { error: 'No apiFetch' };
 
+        const session = activeSession();
+        const ownerId = session.ownerId ?? null;
+        const sessionVersion = session.sessionVersion;
+        // 未登录时不推送：匿名或归属不明的条目绝不能借着别人的 token 上云。
+        if (!ownerId || sessionVersion === undefined) {
+            return { syncedCount: 0, remaining: await getOutboxCountSafe() };
+        }
+
         // 在首个 await 之前上锁：并发调用（如 online 事件与手动同步同时触发）只会有一个真正推送
         isSyncing = true;
+        abortController = (typeof AbortController !== 'undefined') ? new AbortController() : null;
+        const signal = abortController ? abortController.signal : undefined;
+        const sessionChanged = () => {
+            const current = activeSession();
+            return current.sessionVersion !== sessionVersion || (current.ownerId ?? null) !== ownerId;
+        };
+        const withSignal = options => (signal ? { ...options, signal } : options);
+
         try {
             const pending = await FootprintDB.getPendingOutbox();
+            if (sessionChanged()) return { syncedCount: 0, remaining: await getOutboxCountSafe(), aborted: true };
             if (!pending || pending.length === 0) return { syncedCount: 0, remaining: 0 };
 
             let successCount = 0;
-            const ownerId = currentOwnerId();
             const JSON_HEADERS = { 'Content-Type': 'application/json' };
 
             console.log(`[SyncEngine] 检测到 ${pending.length} 项离线待同步记录，正在尝试同步至云端...`);
 
             for (const item of pending) {
+                if (sessionChanged()) break;
+                // 只推送与当前请求 token 同属一个账号的条目；其他账号的修改留在队列里
+                if (!ownsItem(item, ownerId)) continue;
+
                 // 旧版本入队时丢失了 featureKey 的 sync_feature 无法安全重放，直接移除避免永久滞留队列
                 if (item.action === 'sync_feature' && !item.featureKey) {
                     console.warn(`[SyncEngine] 项目 ${item.id} 缺少 featureKey，已跳过并移除`);
                     await FootprintDB.removeOutbox(item.id);
                     continue;
                 }
-                // 其他账号离线期间留下的变更不随当前账号同步，保留在队列中待原账号登录后处理
-                if (item.ownerId && ownerId && item.ownerId !== ownerId) continue;
 
                 try {
                     if (item.action === 'create' && item.payload) {
-                        await apiFetchImpl('/api/records', {
+                        await apiFetchImpl('/api/records', withSignal({
                             method: 'POST',
                             headers: JSON_HEADERS,
                             body: JSON.stringify(item.payload)
-                        });
+                        }));
                     } else if (item.action === 'update' && item.payload && item.recordId) {
-                        await apiFetchImpl(`/api/records/${item.recordId}`, {
+                        await apiFetchImpl(`/api/records/${item.recordId}`, withSignal({
                             method: 'PUT',
                             headers: JSON_HEADERS,
                             body: JSON.stringify(item.payload)
-                        });
+                        }));
                     } else if (item.action === 'delete' && item.recordId) {
-                        await apiFetchImpl(`/api/records/${item.recordId}`, {
-                            method: 'DELETE'
-                        });
+                        await apiFetchImpl(`/api/records/${item.recordId}`, withSignal({ method: 'DELETE' }));
                     } else if (item.action === 'sync_feature' && item.payload) {
-                        await apiFetchImpl(`/api/features/${item.featureKey}`, {
+                        await apiFetchImpl(`/api/features/${item.featureKey}`, withSignal({
                             method: 'PUT',
                             headers: JSON_HEADERS,
                             body: JSON.stringify(item.payload)
-                        });
+                        }));
                     } else if (item.action === 'add_expense' && item.payload) {
                         // 服务端按 payload.id 幂等入库，重复补传不会产生重复账单
-                        await apiFetchImpl('/api/expenses', {
+                        await apiFetchImpl('/api/expenses', withSignal({
                             method: 'POST',
                             headers: JSON_HEADERS,
                             body: JSON.stringify(item.payload)
-                        });
+                        }));
                     } else if (item.action === 'delete_expense' && item.recordId) {
-                        await apiFetchImpl(`/api/expenses/${encodeURIComponent(item.recordId)}`, {
-                            method: 'DELETE'
-                        });
+                        await apiFetchImpl(`/api/expenses/${encodeURIComponent(item.recordId)}`, withSignal({ method: 'DELETE' }));
                     }
 
+                    // 请求期间账号可能已切换：此时不删除队列项，留给原账号下次登录重放（服务端幂等）
+                    if (sessionChanged()) break;
                     await FootprintDB.removeOutbox(item.id);
                     successCount++;
                 } catch (err) {
+                    // 会话切换或请求被主动中止：不计失败、不改写队列
+                    if (sessionChanged() || err?.name === 'AbortError') break;
+
                     console.warn(`[SyncEngine] 同步项目 ${item.id} 失败:`, err.message);
 
                     if (err.status === 409) {
@@ -612,9 +614,7 @@ const SyncEngine = (() => {
                         console.error(`[SyncEngine] 项目 ${item.id} 无法自动同步，已标记为失败:`, item.lastError);
                     }
 
-                    if (FootprintDB.updateOutbox) {
-                        await FootprintDB.updateOutbox(item);
-                    }
+                    await FootprintDB.updateOutbox(item);
 
                     // 如果遇到认证失效或网络再次中断，暂停本次同步流程
                     if (isAuthError || err.isNetworkError || (typeof navigator !== 'undefined' && !navigator.onLine)) {
@@ -623,16 +623,18 @@ const SyncEngine = (() => {
                 }
             }
 
-            const remaining = await FootprintDB.getOutboxCount();
+            const remaining = await getOutboxCountSafe();
             console.log(`[SyncEngine] 同步批次结束: 成功 ${successCount} 项，剩余 ${remaining} 项`);
             return { syncedCount: successCount, remaining };
         } finally {
             isSyncing = false;
+            abortController = null;
         }
     }
 
     return {
         flushOutbox,
+        abortFlush,
         isSyncing: () => isSyncing
     };
 })();

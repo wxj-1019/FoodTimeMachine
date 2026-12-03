@@ -585,7 +585,6 @@
             </div>
         </div>
 
-        <!-- Couple Mode Overlay Card -->
 
         <!-- Image Upload -->
         <div class="card">
@@ -1069,16 +1068,16 @@
                 { icon: '🥬', name: '食材追踪' }
             ],
             love: [
-                { icon: '💑', name: '情侣日记' },
+                { icon: '💑', name: '回忆手账' },
                 { icon: '📅', name: '纪念日' },
-                { icon: '📸', name: '情侣相册' },
+                { icon: '📸', name: '回忆相册' },
                 { icon: '💌', name: '爱情笔记' },
                 { icon: '🎯', name: '愿望清单' },
-                { icon: '📊', name: '恋爱统计' },
+                { icon: '📊', name: '回忆统计' },
                 { icon: '💑', name: '约会计划' },
-                { icon: '✅', name: '情侣任务' },
+                { icon: '✅', name: '相伴任务' },
                 { icon: '📍', name: '爱情地图' },
-                { icon: '⏰', name: '在一起天数' }
+                { icon: '⏰', name: '相伴天数' }
             ]
         };
 
@@ -1167,12 +1166,6 @@
                 document.getElementById('ai-model').value = config.aiModel || '';
             }
 
-            // 情侣模式配置
-            if (document.getElementById('couple-mode-toggle')) {
-                document.getElementById('couple-mode-toggle').checked = !!config.coupleMode;
-                document.getElementById('together-date-input').value = config.togetherDate || '';
-                document.getElementById('partner-name-input').value = config.partnerName || '';
-            }
         }
 
         function getConfig() {
@@ -1192,11 +1185,17 @@
         }
 
         async function apiFetch(path, options = {}) {
-            const response = await fetch(`${getApiBase()}${path}`, options);
+            const headers = { ...(options.headers || {}) };
+            const token = localStorage.getItem('footprint_token');
+            if (token && !headers.Authorization) headers.Authorization = `Bearer ${token}`;
+            const response = await fetch(`${getApiBase()}${path}`, { ...options, headers });
             let data = null;
             try { data = await response.json(); } catch { data = null; }
             if (!response.ok) {
-                throw new Error(data?.error || data?.message || `HTTP ${response.status}`);
+                const error = new Error(data?.error || data?.message || `HTTP ${response.status}`);
+                error.status = response.status;
+                error.data = data;
+                throw error;
             }
             return data;
         }
@@ -1554,7 +1553,16 @@
                             });
                             toast(`📤 成功导入 ${result.count} 条记录到后端`);
                         } catch (error) {
-                            toast(`📤 已导入 ${data.length} 条到本机，后端未连接`);
+                            // 后端明确拒绝时不能说成“未连接”，否则用户会以为已经导入成功
+                            if (!error.status) {
+                                toast(`📤 已导入 ${data.length} 条到本机，后端未连接`);
+                            } else if (error.status === 409) {
+                                toast('📤 后端拒绝了覆盖导入：备份中有记录比线上版本旧。为避免覆盖新数据，请先导出最新数据；如确需用旧备份覆盖，请先清空线上记录。');
+                            } else if (error.status === 401) {
+                                toast('📤 导入到后端需要先登录，数据已保留在本机');
+                            } else {
+                                toast(`📤 后端导入失败: ${error.message || error.status}`);
+                            }
                         }
                     } else {
                         toast('❌ 无效的数据格式');

@@ -1488,8 +1488,7 @@
                     return {
                         total_records: recs.length,
                         total_users: 1,
-                        storage_type: 'Local (本机离线存储)',
-                        couple_mode: (JSON.parse(localStorage.getItem('footprint_config') || '{}')).coupleMode || false
+                        storage_type: 'Local (本机离线存储)'
                     };
                 }
                 throw err;

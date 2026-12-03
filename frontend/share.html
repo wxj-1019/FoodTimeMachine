@@ -48,6 +48,8 @@
             let records = [];
             let galleryRecord = 0;
             let galleryIndex = 0;
+            let lastPassword = '';
+            let hasPasswordShare = false;
 
             const esc = value => String(value == null ? '' : value).replace(/[&<>"']/g,
                 char => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[char]));
@@ -108,6 +110,59 @@
                             ${record.description ? `<p class="share-description">${esc(record.description)}</p>` : ''}${thumbnails}</div></article>`;
                 }).join('')}</section>`;
                 if (window.AppIcons) AppIcons.renderAll(content);
+                hasPasswordShare = Boolean(data.media_expires_at) || Boolean(lastPassword);
+                // 图片因签名过期 / 临时不可用而加载失败时，保留已渲染的文字内容并给出恢复入口
+                content.querySelectorAll('.share-card img').forEach(img => {
+                    img.addEventListener('error', () => showMediaRecovery(), { once: true });
+                });
+            }
+
+            function showMediaRecovery() {
+                if (!content || content.querySelector('.share-media-expired')) return;
+                const banner = document.createElement('div');
+                banner.className = 'share-media-expired';
+                banner.setAttribute('role', 'alert');
+                if (hasPasswordShare) {
+                    banner.innerHTML = `<strong>图片链接已过期</strong><p>文字内容仍可查看。重新输入分享密码即可恢复图片。</p>
+                        <form id="share-media-unlock">
+                            <label class="form-label" for="share-media-pw">分享密码</label>
+                            <input class="form-input" id="share-media-pw" type="password" maxlength="32" autocomplete="current-password" required>
+                            <button class="btn btn-primary" type="submit">重新解锁</button>
+                            <div class="password-error" id="share-media-error" role="alert"></div>
+                        </form>`;
+                    banner.querySelector('form').addEventListener('submit', async event => {
+                        event.preventDefault();
+                        const input = banner.querySelector('#share-media-pw');
+                        const errorEl = banner.querySelector('#share-media-error');
+                        const button = banner.querySelector('button[type="submit"]');
+                        button.disabled = true;
+                        try {
+                            const response = await fetch(`/api/share/${encodeURIComponent(token)}`, {
+                                method: 'POST', headers: { 'Content-Type': 'application/json' },
+                                body: JSON.stringify({password: input.value})
+                            });
+                            if (response.status === 200) {
+                                lastPassword = input.value;
+                                hasPasswordShare = true;
+                                render(await response.json());
+                                return;
+                            }
+                            errorEl.textContent = response.status === 401 ? '密码不正确，请再试一次。' : '分享链接已失效。';
+                        } catch (error) {
+                            errorEl.textContent = '网络异常，请稍后重试。';
+                        } finally {
+                            button.disabled = false;
+                        }
+                    });
+                } else {
+                    banner.innerHTML = `<strong>图片暂时无法加载</strong><p>文字内容仍可查看，可以稍后重试。</p>
+                        <button class="btn btn-primary" type="button" id="share-media-retry">重新加载</button>`;
+                    banner.querySelector('#share-media-retry').addEventListener('click', () => {
+                        banner.remove();
+                        loadShare(lastPassword);
+                    });
+                }
+                content.prepend(banner);
             }
 
             function showPasswordPanel(message = '') {
@@ -128,7 +183,7 @@
                     const response = await fetch(`/api/share/${encodeURIComponent(token)}`, {
                         method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(password ? { password } : {})
                     });
-                    if (response.status === 200) { render(await response.json()); return; }
+                    if (response.status === 200) { lastPassword = password; render(await response.json()); return; }
                     if (response.status === 401) { showPasswordPanel(password ? '密码不正确，请再试一次。' : ''); return; }
                     stateView('○', '食光链接已失效', '它可能已被撤销或超过有效期。');
                 } catch (error) { stateView('↻', '暂时无法连接', '请检查网络后再试一次。', true); }
@@ -153,6 +208,11 @@
                 gallery.showModal();
             });
             document.getElementById('gallery-close').addEventListener('click', () => gallery.close());
+            document.getElementById('gallery-image').addEventListener('error', () => {
+                if (!document.getElementById('gallery-image').getAttribute('src')) return;
+                if (gallery.open) gallery.close();
+                showMediaRecovery();
+            });
             document.getElementById('gallery-prev').addEventListener('click', () => { galleryIndex -= 1; updateGallery(); });
             document.getElementById('gallery-next').addEventListener('click', () => { galleryIndex += 1; updateGallery(); });
             gallery.addEventListener('click', event => { if (event.target === gallery) gallery.close(); });

@@ -739,7 +739,7 @@ var ShareModule = {
         ctx.font = '22px Inter, sans-serif';
         ctx.fillText('📷 ' + imgCount + ' 张照片 · ⭐ ' + (record.rating || '未评分'), canvas.width / 2, 1080);
 
-        var modeNames = { travel: '✈️ 旅行', food: '🍜 美食', love: '💕 情侣' };
+        var modeNames = { travel: '✈️ 旅行', food: '🍜 美食', love: '💕 回忆' };
         var modeColors = { travel: '#3B82F6', food: '#F59E0B', love: '#EC4899' };
         ctx.fillStyle = (modeColors[record.mode] || '#3B82F6') + '33';
         ctx.beginPath();
@@ -898,12 +898,16 @@ var ExpenseModule = {
     _enqueue: function(mutation) {
         if (typeof authState === 'undefined' || !authState.token) return;
         if (window.FootprintDB && typeof FootprintDB.addToOutbox === 'function') {
-            FootprintDB.addToOutbox(mutation);
+            // 入队失败不能变成未处理的 rejection；页面会在下次加载时如实提示
+            FootprintDB.addToOutbox(mutation).catch(function(err) {
+                console.warn('[ExpenseModule] 离线入队失败:', err);
+            });
         }
     },
 
     add: function(data, callback) {
         var self = this;
+        var session = (typeof captureSession === 'function') ? captureSession() : null;
         // 先生成客户端 ID：在线时服务端按此 ID 幂等入库，离线时同一 ID 进入 Outbox，补传重试不会产生重复账单
         var local = Object.assign({}, data, {
             id: 'exp_' + Date.now() + '_' + Math.random().toString(36).slice(2, 8),
@@ -919,6 +923,7 @@ var ExpenseModule = {
             if (callback) callback();
             toast('✅ 已添加');
         }).catch(function(err) {
+            if (session && typeof sessionIsCurrent === 'function' && !sessionIsCurrent(session)) return;
             if (!self._isOffline(err)) {
                 toast(err.status === 401 ? '登录已失效，请重新登录' : ('添加失败: ' + err.message));
                 return;
@@ -926,7 +931,7 @@ var ExpenseModule = {
             // 离线模式：本地生成记录
             self.expenses.unshift(local);
             self._saveLocal();
-            self._enqueue({ action: 'add_expense', recordId: local.id, payload: local });
+            self._enqueue({ action: 'add_expense', recordId: local.id, payload: local, ownerId: session ? session.ownerId : undefined });
             if (callback) callback();
             toast('✅ 已添加（本地）');
         });
@@ -934,16 +939,18 @@ var ExpenseModule = {
 
     remove: function(id) {
         var self = this;
+        var session = (typeof captureSession === 'function') ? captureSession() : null;
         self._request('/api/expenses/' + encodeURIComponent(id), { method: 'DELETE' }).then(function() {
             self._afterRemove(id, '已删除');
         }).catch(function(err) {
+            if (session && typeof sessionIsCurrent === 'function' && !sessionIsCurrent(session)) return;
             if (err.status === 404) { self._afterRemove(id, '已删除'); return; } // 云端已不存在，视为删除完成
             if (!self._isOffline(err)) {
                 toast(err.status === 401 ? '登录已失效，请重新登录' : ('删除失败: ' + err.message));
                 return;
             }
             self._afterRemove(id, '已删除（本地）');
-            self._enqueue({ action: 'delete_expense', recordId: id });
+            self._enqueue({ action: 'delete_expense', recordId: id, ownerId: session ? session.ownerId : undefined });
         });
     },
 

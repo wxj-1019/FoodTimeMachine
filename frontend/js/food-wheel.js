@@ -306,14 +306,12 @@ const FoodWheel = {
                     nameEl.animate([{ opacity: .2, transform: 'translateY(5px)' }, { opacity: 1, transform: 'none' }],
                         { duration: 320, easing: 'cubic-bezier(.22, 1, .36, 1)' });
                     displayCard.animate([{ transform: 'scale(.985)' }, { transform: 'scale(1)' }], { duration: 240, easing: 'ease-out' });
-                    if (typeof confetti === 'function') {
-                        confetti({
-                            particleCount: 26,
-                            spread: 55,
-                            origin: { y: 0.6 },
-                            colors: ['#B95D38', '#337767', '#A5752B', '#B85E6B']
-                        });
-                    }
+                    window.AppMotion?.celebrate({
+                        particleCount: 26,
+                        spread: 55,
+                        origin: { y: 0.6 },
+                        colors: ['#B95D38', '#337767', '#A5752B', '#B85E6B']
+                    });
                 }
                 toast(`今晚吃：${current.name}`);
             }

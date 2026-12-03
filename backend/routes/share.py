@@ -20,6 +20,15 @@ share_bp = Blueprint('share', __name__)
 ALLOWED_EXPIRY_DAYS = {1, 7, 30, 90, 365}
 ALLOWED_MODE_FILTERS = {'all', 'food', 'travel'}
 
+# 连续密码错误达到该次数后锁定分享入口，锁定期间返回与密码错误相同的响应。
+MAX_SHARE_PASSWORD_FAILURES = 5
+SHARE_PASSWORD_LOCK_MINUTES = 15
+
+
+def _now():
+    """当前时间（测试可替换以推进锁定窗口）。"""
+    return datetime.now()
+
 
 def _share_is_accessible(link: dict) -> bool:
     """校验分享链接可用：未撤销且未过期。"""
@@ -142,8 +151,31 @@ def get_share_data(token):
         return jsonify({'error': '分享不存在或已失效'}), 404
 
     data = request.get_json(silent=True) or {}
-    if not _password_ok(link, data.get('password')):
+    now = _now()
+
+    locked_until = link.get('locked_until')
+    if locked_until:
+        if str(locked_until) > now.isoformat():
+            # 锁定期间与密码错误使用完全相同的响应，不泄露锁定状态。
+            return jsonify({'error': '密码错误', 'need_password': True}), 401
+        # 锁定已过期：清零计数后允许本次正常校验。
+        store.reset_share_password_failures(token)
+        link['failed_attempts'] = 0
+        link['locked_until'] = None
+
+    password = data.get('password')
+    if not _password_ok(link, password):
+        # 空密码只是提示需要密码，不消耗失败次数；非空错误密码才累计。
+        if password:
+            store.record_share_password_failure(
+                token,
+                MAX_SHARE_PASSWORD_FAILURES,
+                (now + timedelta(minutes=SHARE_PASSWORD_LOCK_MINUTES)).isoformat(),
+            )
         return jsonify({'error': '密码错误', 'need_password': True}), 401
+
+    if link.get('password_hash'):
+        store.reset_share_password_failures(token)
 
     owner = store.get_user_by_id(link['owner_id'])
     records = _filtered_records(link)

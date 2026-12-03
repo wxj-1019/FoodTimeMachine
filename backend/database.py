@@ -117,6 +117,55 @@ def _image_matches_filename(image, filename: str) -> bool:
     return image.split('?', 1)[0] == f'/uploads/{filename}'
 
 
+def _metadata_uses_cloud_object(metadata, provider: str, key: str) -> bool:
+    """精确判断某条记录的 metadata.images 是否仍引用指定云对象。"""
+    if not provider or not key or not isinstance(metadata, dict):
+        return False
+    images = metadata.get('images')
+    if not isinstance(images, list):
+        return False
+    for entry in images:
+        if not isinstance(entry, dict):
+            continue
+        if (entry.get('storage_provider') or 'local') != provider:
+            continue
+        if key in (entry.get('storage_key'), entry.get('filename')):
+            return True
+    return False
+
+
+def _metadata_references_local_filename(metadata, filename: str) -> bool:
+    """metadata.images 中是否有一条本地存储条目精确引用该文件名。"""
+    if not isinstance(metadata, dict):
+        return False
+    meta_images = metadata.get('images')
+    if not isinstance(meta_images, list):
+        return False
+    for image_meta in meta_images:
+        if not isinstance(image_meta, dict):
+            continue
+        # 未注明 provider 的条目视为本地文件，与资源清理的判定保持一致。
+        if (image_meta.get('storage_provider') or 'local') != 'local':
+            continue
+        if image_meta.get('filename') == filename or image_meta.get('storage_key') == filename:
+            return True
+    return False
+
+
+def _record_references_local_media(record, filename: str) -> bool:
+    """记录是否引用了某个本地上传文件。
+
+    与 share_contains_media 使用同一套 images 匹配规则（精确的 /uploads/<name> 元素，
+    外加旧版 ?query 后缀），另外认 metadata.images[] 中本地存储条目的 filename / storage_key。
+    """
+    images = record.get('images')
+    if isinstance(images, list):
+        if any(_image_matches_filename(image, filename) for image in images):
+            return True
+
+    return _metadata_references_local_filename(record.get('metadata'), filename)
+
+
 class RecordStore:
     """记录存储接口，供 Flask API 使用。"""
 
@@ -132,6 +181,10 @@ class RecordStore:
 
     def share_contains_media(self, owner_id: str, filename: str, mode: str = None,
                              high_score_only: bool = False) -> bool:
+        raise NotImplementedError
+
+    def media_is_referenced(self, filename: str) -> bool:
+        """任意属主的任意记录是否仍引用该本地上传文件（不依赖 media_assets 登记）。"""
         raise NotImplementedError
 
     def get(self, record_id: str, owner_id: str = None) -> Optional[Dict[str, Any]]:
@@ -188,12 +241,24 @@ class RecordStore:
         """递增用户 Token 版本，使旧 Token 失效；返回新版本号。"""
         raise NotImplementedError
 
+    def record_login_failure(self, user_id: str, threshold: int, locked_until: str) -> dict:
+        """记录一次登录失败；达到阈值时写入锁定截止时间，返回更新后的用户行。"""
+        raise NotImplementedError
+
+    def reset_login_failures(self, user_id: str) -> None:
+        """登录成功或锁定过期后清零失败计数与锁定时间。"""
+        raise NotImplementedError
+
     def claim_orphan_data(self, user_id: str) -> int:
         """把无主（旧版本导入）的数据归给指定用户，返回归属的条数。"""
         raise NotImplementedError
 
     def count_media_assets(self, owner_id: str) -> int:
         """统计某个用户已登记的媒体文件数量（上传配额用）。"""
+        raise NotImplementedError
+
+    def list_media_assets(self, owner_id: str = None) -> list:
+        """列出媒体登记行（filename/owner_id/created_at），可按属主过滤。"""
         raise NotImplementedError
 
     def list_users(self) -> list:
@@ -219,8 +284,16 @@ class RecordStore:
         """登记媒体文件的属主。"""
         raise NotImplementedError
 
+    def cloud_object_is_referenced(self, provider: str, key: str) -> bool:
+        """云存储对象是否仍被任意记录引用（不限属主）。"""
+        raise NotImplementedError
+
     def check_media_access(self, filename: str, user_id: str) -> bool:
         """检查用户对媒体文件的访问授权。"""
+        raise NotImplementedError
+
+    def unregister_media_asset(self, filename: str, owner_id: str) -> None:
+        """仅当登记属主一致时注销媒体文件登记（释放上传配额）。"""
         raise NotImplementedError
 
     # ---- Share Links (只读分享) ----
@@ -236,6 +309,14 @@ class RecordStore:
         raise NotImplementedError
 
     def revoke_share_link(self, token: str, owner_id: str) -> bool:
+        raise NotImplementedError
+
+    def record_share_password_failure(self, token: str, threshold: int, locked_until: str) -> dict:
+        """记录一次分享密码错误；达到阈值时写入锁定截止时间，返回更新后的链接。"""
+        raise NotImplementedError
+
+    def reset_share_password_failures(self, token: str) -> None:
+        """分享密码校验成功或锁定过期后清零失败计数。"""
         raise NotImplementedError
 
 
@@ -398,6 +479,12 @@ class JsonRecordStore(RecordStore):
                 return True
         return False
 
+    def media_is_referenced(self, filename: str) -> bool:
+        filename = _safe_share_filename(filename)
+        if not filename:
+            return False
+        return any(_record_references_local_media(record, filename) for record in self._load())
+
     def get(self, record_id: str, owner_id: str = None) -> Optional[Dict[str, Any]]:
         records = self._load()
         if owner_id:
@@ -483,7 +570,8 @@ class JsonRecordStore(RecordStore):
                 None,
             )
             if existing_index is None:
-                record['revision'] = record.get('revision') or 1
+                # 与 SQL 存储一致：新导入的记录从版本 1 开始
+                record['revision'] = 1
                 replaced.insert(0, record)
                 saved.append(record)
                 continue
@@ -499,7 +587,7 @@ class JsonRecordStore(RecordStore):
                 raise RecordConflictError(conflict)
 
             expected_rev = record.get('revision')
-            if expected_rev is not None and expected_rev < current_rev:
+            if expected_rev is not None and (type(expected_rev) is not int or expected_rev != current_rev):
                 conflict = dict(record)
                 conflict['_conflict'] = True
                 conflict['_current_revision'] = current_rev
@@ -525,33 +613,36 @@ class JsonRecordStore(RecordStore):
         expense = dict(expense)
         if owner_id:
             expense['owner_id'] = owner_id
-        expenses = self._load_expenses()
-        expenses.insert(0, expense)
-        self._save_expenses(expenses)
+        with self._record_write_lock():
+            expenses = self._load_expenses()
+            expenses.insert(0, expense)
+            self._save_expenses(expenses)
         return expense
 
     def update_expense(self, expense_id: str, expense: dict, owner_id: str = None) -> Optional[dict]:
-        expenses = self._load_expenses()
-        for i, existing in enumerate(expenses):
-            if existing.get('id') == expense_id and (not owner_id or existing.get('owner_id') == owner_id):
-                expense = dict(expense)
-                if owner_id:
-                    expense['owner_id'] = owner_id
-                expenses[i] = expense
-                self._save_expenses(expenses)
-                return expense
+        with self._record_write_lock():
+            expenses = self._load_expenses()
+            for i, existing in enumerate(expenses):
+                if existing.get('id') == expense_id and (not owner_id or existing.get('owner_id') == owner_id):
+                    expense = dict(expense)
+                    if owner_id:
+                        expense['owner_id'] = owner_id
+                    expenses[i] = expense
+                    self._save_expenses(expenses)
+                    return expense
         return None
 
     def delete_expense(self, expense_id: str, owner_id: str = None) -> Optional[dict]:
-        expenses = self._load_expenses()
-        expense = next(
-            (e for e in expenses if e.get('id') == expense_id and (not owner_id or e.get('owner_id') == owner_id)),
-            None
-        )
-        if not expense:
-            return None
-        self._save_expenses([e for e in expenses if e.get('id') != expense_id])
-        return expense
+        with self._record_write_lock():
+            expenses = self._load_expenses()
+            expense = next(
+                (e for e in expenses if e.get('id') == expense_id and (not owner_id or e.get('owner_id') == owner_id)),
+                None
+            )
+            if not expense:
+                return None
+            self._save_expenses([e for e in expenses if e.get('id') != expense_id])
+            return expense
 
     def get_expense_stats(self, owner_id: str = None) -> dict:
         expenses = self._load_expenses()
@@ -596,6 +687,8 @@ class JsonRecordStore(RecordStore):
             'expires_at': expires_at,
             'is_admin': is_admin,
             'token_version': 0,
+            'failed_login_attempts': 0,
+            'locked_until': None,
         }
         if not users:
             self.claim_orphan_data(user_id)
@@ -607,6 +700,8 @@ class JsonRecordStore(RecordStore):
     def _normalize_user(user):
         if user is not None:
             user.setdefault('token_version', 0)
+            user.setdefault('failed_login_attempts', 0)
+            user.setdefault('locked_until', None)
         return user
 
     def get_user_by_username(self, username: str) -> Optional[dict]:
@@ -616,43 +711,71 @@ class JsonRecordStore(RecordStore):
         return self._normalize_user(next((u for u in self._load_users() if u.get('id') == user_id), None))
 
     def update_user_password(self, user_id: str, password_hash: str) -> None:
-        users = self._load_users()
-        for user in users:
-            if user.get('id') == user_id:
-                user['password_hash'] = password_hash
-        self._save_users(users)
+        with self._record_write_lock():
+            users = self._load_users()
+            for user in users:
+                if user.get('id') == user_id:
+                    user['password_hash'] = password_hash
+            self._save_users(users)
 
     def bump_token_version(self, user_id: str) -> int:
-        users = self._load_users()
-        for user in users:
-            if user.get('id') == user_id:
-                user['token_version'] = int(user.get('token_version') or 0) + 1
+        with self._record_write_lock():
+            users = self._load_users()
+            for user in users:
+                if user.get('id') == user_id:
+                    user['token_version'] = int(user.get('token_version') or 0) + 1
+                    self._save_users(users)
+                    return user['token_version']
+            self._save_users(users)
+            return 0
+
+    def record_login_failure(self, user_id: str, threshold: int, locked_until: str) -> dict:
+        with self._record_write_lock():
+            users = self._load_users()
+            for user in users:
+                if user.get('id') == user_id:
+                    attempts = int(user.get('failed_login_attempts') or 0) + 1
+                    user['failed_login_attempts'] = attempts
+                    if attempts >= int(threshold):
+                        user['locked_until'] = locked_until
+                    self._save_users(users)
+                    return dict(user)
+        return {}
+
+    def reset_login_failures(self, user_id: str) -> None:
+        with self._record_write_lock():
+            users = self._load_users()
+            changed = False
+            for user in users:
+                if user.get('id') == user_id:
+                    user['failed_login_attempts'] = 0
+                    user['locked_until'] = None
+                    changed = True
+            if changed:
                 self._save_users(users)
-                return user['token_version']
-        self._save_users(users)
-        return 0
 
     def claim_orphan_data(self, user_id: str) -> int:
         """把无主（旧版本导入）的记录与费用归给指定用户，返回归属条数。"""
         claimed = 0
-        records = self._load()
-        changed = False
-        for r in records:
-            if not r.get('owner_id'):
-                r['owner_id'] = user_id
-                changed = True
-                claimed += 1
-        if changed:
-            self._save(records)
-        expenses = self._load_expenses()
-        changed = False
-        for e in expenses:
-            if not e.get('owner_id'):
-                e['owner_id'] = user_id
-                changed = True
-                claimed += 1
-        if changed:
-            self._save_expenses(expenses)
+        with self._record_write_lock():
+            records = self._load()
+            changed = False
+            for r in records:
+                if not r.get('owner_id'):
+                    r['owner_id'] = user_id
+                    changed = True
+                    claimed += 1
+            if changed:
+                self._save(records)
+            expenses = self._load_expenses()
+            changed = False
+            for e in expenses:
+                if not e.get('owner_id'):
+                    e['owner_id'] = user_id
+                    changed = True
+                    claimed += 1
+            if changed:
+                self._save_expenses(expenses)
         return claimed
 
     def list_users(self) -> list:
@@ -680,19 +803,35 @@ class JsonRecordStore(RecordStore):
         assets = self._load_media_assets()
         return sum(1 for meta in assets.values() if meta.get('owner_id') == owner_id)
 
+    def list_media_assets(self, owner_id: str = None) -> list:
+        rows = []
+        for filename, meta in self._load_media_assets().items():
+            row_owner = meta.get('owner_id') if isinstance(meta, dict) else None
+            if owner_id is not None and row_owner != owner_id:
+                continue
+            rows.append({
+                'filename': filename,
+                'owner_id': row_owner,
+                'created_at': meta.get('created_at') if isinstance(meta, dict) else None,
+            })
+        rows.sort(key=lambda row: (row.get('created_at') or '', row['filename']))
+        return rows
+
     def get_user_features(self, owner_id: str) -> Dict[str, Any]:
         return self._load_features().get(owner_id, {})
 
     def save_user_feature(self, owner_id: str, feature_key: str, data: Any) -> None:
-        features = self._load_features()
-        features.setdefault(owner_id, {})[feature_key] = data
-        self._save_features(features)
+        with self._record_write_lock():
+            features = self._load_features()
+            features.setdefault(owner_id, {})[feature_key] = data
+            self._save_features(features)
 
     def delete_user_feature(self, owner_id: str, feature_key: str) -> None:
-        features = self._load_features()
-        if owner_id in features and feature_key in features[owner_id]:
-            del features[owner_id][feature_key]
-            self._save_features(features)
+        with self._record_write_lock():
+            features = self._load_features()
+            if owner_id in features and feature_key in features[owner_id]:
+                del features[owner_id][feature_key]
+                self._save_features(features)
 
     def _load_share_links(self) -> list:
         links_file = os.path.join(os.path.dirname(self.metadata_file), 'share_links.json')
@@ -706,48 +845,84 @@ class JsonRecordStore(RecordStore):
 
     def _save_share_links(self, links: list):
         links_file = os.path.join(os.path.dirname(self.metadata_file), 'share_links.json')
-        with open(links_file, 'w', encoding='utf-8') as f:
-            json.dump(links, f, ensure_ascii=False, indent=2)
+        _atomic_json_write(links_file, links)
+
+    @staticmethod
+    def _normalize_share_link(link):
+        if link is not None:
+            link.setdefault('failed_attempts', 0)
+            link.setdefault('locked_until', None)
+        return link
 
     def create_share_link(self, owner_id: str, token: str, mode_filter: str = 'all',
                           high_score_only: bool = False, password_hash: str = None,
                           expires_at: str = None) -> dict:
-        links = [l for l in self._load_share_links() if l.get('token') != token]
-        item = {
-            'token': token,
-            'owner_id': owner_id,
-            'mode_filter': mode_filter or 'all',
-            'high_score_only': bool(high_score_only),
-            'password_hash': password_hash,
-            'revoked': False,
-            'created_at': datetime.now().isoformat(),
-            'expires_at': expires_at
-        }
-        links.append(item)
-        self._save_share_links(links)
+        with self._record_write_lock():
+            links = [l for l in self._load_share_links() if l.get('token') != token]
+            item = {
+                'token': token,
+                'owner_id': owner_id,
+                'mode_filter': mode_filter or 'all',
+                'high_score_only': bool(high_score_only),
+                'password_hash': password_hash,
+                'revoked': False,
+                'failed_attempts': 0,
+                'locked_until': None,
+                'created_at': datetime.now().isoformat(),
+                'expires_at': expires_at
+            }
+            links.append(item)
+            self._save_share_links(links)
         return item
 
     def get_share_link(self, token: str) -> Optional[dict]:
         for l in self._load_share_links():
             if l.get('token') == token:
-                return l
+                return self._normalize_share_link(l)
         return None
 
     def list_share_links(self, owner_id: str) -> list:
-        links = [l for l in self._load_share_links() if l.get('owner_id') == owner_id and not l.get('revoked')]
+        links = [self._normalize_share_link(l) for l in self._load_share_links()
+                 if l.get('owner_id') == owner_id and not l.get('revoked')]
         links.sort(key=lambda l: l.get('created_at', ''), reverse=True)
         return links
 
     def revoke_share_link(self, token: str, owner_id: str) -> bool:
-        links = self._load_share_links()
-        found = False
-        for l in links:
-            if l.get('token') == token and l.get('owner_id') == owner_id:
-                l['revoked'] = True
-                found = True
-        if found:
-            self._save_share_links(links)
+        with self._record_write_lock():
+            links = self._load_share_links()
+            found = False
+            for l in links:
+                if l.get('token') == token and l.get('owner_id') == owner_id:
+                    l['revoked'] = True
+                    found = True
+            if found:
+                self._save_share_links(links)
         return found
+
+    def record_share_password_failure(self, token: str, threshold: int, locked_until: str) -> dict:
+        with self._record_write_lock():
+            links = self._load_share_links()
+            for link in links:
+                if link.get('token') == token:
+                    attempts = int(link.get('failed_attempts') or 0) + 1
+                    link['failed_attempts'] = attempts
+                    if attempts >= int(threshold):
+                        link['locked_until'] = locked_until
+                    self._save_share_links(links)
+                    return dict(link)
+        return {}
+
+    def reset_share_password_failures(self, token: str) -> None:
+        with self._record_write_lock():
+            links = self._load_share_links()
+            changed = False
+            for link in links:
+                if link.get('token') == token:
+                    link['failed_attempts'] = 0
+                    link['locked_until'] = None
+                    changed = True
+            if changed:
+                self._save_share_links(links)
 
     def _get_media_assets_file(self) -> str:
         return os.path.join(os.path.dirname(self.metadata_file), 'media_assets.json')
@@ -769,12 +944,19 @@ class JsonRecordStore(RecordStore):
         if not filename or not owner_id:
             return
         filename = os.path.basename(filename)
-        assets = self._load_media_assets()
-        assets[filename] = {
-            'owner_id': owner_id,
-            'created_at': datetime.now().isoformat()
-        }
-        self._save_media_assets(assets)
+        with self._record_write_lock():
+            assets = self._load_media_assets()
+            assets[filename] = {
+                'owner_id': owner_id,
+                'created_at': datetime.now().isoformat()
+            }
+            self._save_media_assets(assets)
+
+    def cloud_object_is_referenced(self, provider: str, key: str) -> bool:
+        if not provider or not key:
+            return False
+        return any(_metadata_uses_cloud_object(record.get('metadata'), provider, key)
+                   for record in self._load())
 
     def check_media_access(self, filename: str, user_id: str) -> bool:
         if not filename or not user_id:
@@ -788,16 +970,30 @@ class JsonRecordStore(RecordStore):
         if not users:
             return True
 
-        records = self._load_records()
+        records = self._load()
         for r in records:
-            if r.get('owner_id') == user_id:
-                images = r.get('images', [])
-                if any(filename in str(img) for img in images):
-                    return True
-                meta_images = r.get('metadata', {}).get('images', [])
-                if any(filename in str(m) for m in meta_images):
-                    return True
+            if r.get('owner_id') != user_id:
+                continue
+            images = r.get('images')
+            if isinstance(images, list) and any(
+                _image_matches_filename(image, filename) for image in images
+            ):
+                return True
+            if _metadata_references_local_filename(r.get('metadata'), filename):
+                return True
         return False
+
+    def unregister_media_asset(self, filename: str, owner_id: str) -> None:
+        if not isinstance(filename, str) or not filename or not owner_id:
+            return
+        filename = os.path.basename(filename)
+        with self._record_write_lock():
+            assets = self._load_media_assets()
+            registered = assets.get(filename)
+            if registered is None or registered.get('owner_id') != owner_id:
+                return
+            del assets[filename]
+            self._save_media_assets(assets)
 
 
 class SQLiteRecordStore(RecordStore):
@@ -964,6 +1160,8 @@ class SQLiteRecordStore(RecordStore):
                     password_hash TEXT NOT NULL,
                     expires_at TEXT,
                     token_version INTEGER NOT NULL DEFAULT 0,
+                    failed_login_attempts INTEGER NOT NULL DEFAULT 0,
+                    locked_until TEXT,
                     created_at TEXT NOT NULL
                 )
             """)
@@ -994,6 +1192,8 @@ class SQLiteRecordStore(RecordStore):
             admin_cols = [row[1] for row in conn.execute("PRAGMA table_info(users)").fetchall()]
             self._ensure_column(conn, 'users', 'is_admin', "is_admin INTEGER DEFAULT 0")
             self._ensure_column(conn, 'users', 'token_version', "token_version INTEGER NOT NULL DEFAULT 0")
+            self._ensure_column(conn, 'users', 'failed_login_attempts', "failed_login_attempts INTEGER NOT NULL DEFAULT 0")
+            self._ensure_column(conn, 'users', 'locked_until', "locked_until TEXT")
             if 'is_admin' not in admin_cols:
                 # 旧库首次引入 is_admin 列：回填最早注册用户为管理员，与新建库规则一致
                 conn.execute("""
@@ -1035,10 +1235,15 @@ class SQLiteRecordStore(RecordStore):
                     high_score_only INTEGER NOT NULL DEFAULT 0,
                     password_hash TEXT,
                     revoked INTEGER NOT NULL DEFAULT 0,
+                    failed_attempts INTEGER NOT NULL DEFAULT 0,
+                    locked_until TEXT,
                     created_at TEXT NOT NULL,
                     expires_at TEXT
                 )
             """)
+            # 旧库迁移：为已存在的表补充分享密码锁定列
+            self._ensure_column(conn, 'share_links', 'failed_attempts', "failed_attempts INTEGER NOT NULL DEFAULT 0")
+            self._ensure_column(conn, 'share_links', 'locked_until', "locked_until TEXT")
             # 旧库迁移：为已存在的 records 表补充 revision 列
             self._ensure_column(conn, 'records', 'revision', "revision INTEGER DEFAULT 1")
 
@@ -1110,7 +1315,9 @@ class SQLiteRecordStore(RecordStore):
 
         expected_rev = record.get('revision')
         current_rev = existing.get('revision', 1) if existing else 1
-        if existing and expected_rev is not None and expected_rev < current_rev:
+        if existing and expected_rev is not None and (
+            type(expected_rev) is not int or expected_rev != current_rev
+        ):
             conflict_rec = dict(record)
             conflict_rec['_conflict'] = True
             conflict_rec['_current_revision'] = current_rev
@@ -1244,6 +1451,34 @@ class SQLiteRecordStore(RecordStore):
                 )
             """, tuple(params + [image_path])).fetchone()
             return bool(legacy[0])
+
+    def media_is_referenced(self, filename: str) -> bool:
+        filename = _safe_share_filename(filename)
+        if not filename:
+            return False
+        image_path = f'/uploads/{filename}'
+
+        with self._connect() as conn:
+            row = conn.execute("""
+                SELECT EXISTS (
+                    SELECT 1 FROM records AS r
+                    WHERE EXISTS (
+                        SELECT 1 FROM json_each(r.images) AS image
+                        WHERE image.value = ?
+                           OR (instr(image.value, '?') > 0
+                               AND substr(image.value, 1, instr(image.value, '?') - 1) = ?)
+                    ) OR EXISTS (
+                        SELECT 1 FROM json_each(r.metadata, '$.images') AS meta
+                        WHERE json_type(r.metadata, '$.images') = 'array'
+                          AND CASE meta.type WHEN 'object' THEN (
+                              COALESCE(json_extract(meta.value, '$.storage_provider'), 'local') = 'local'
+                              AND (json_extract(meta.value, '$.filename') = ?
+                                   OR json_extract(meta.value, '$.storage_key') = ?)
+                          ) END
+                    )
+                )
+            """, (image_path, image_path, filename, filename)).fetchone()
+        return bool(row and row[0])
 
     def get(self, record_id: str, owner_id: str = None) -> Optional[Dict[str, Any]]:
         with self._connect() as conn:
@@ -1498,7 +1733,7 @@ class SQLiteRecordStore(RecordStore):
                 conn.execute("UPDATE expenses SET owner_id = ? WHERE owner_id = '' OR owner_id IS NULL", (user_id,))
         return {'id': user_id, 'username': username, 'password_hash': password_hash,
                 'expires_at': expires_at, 'created_at': created_at, 'is_admin': is_admin,
-                'token_version': 0}
+                'token_version': 0, 'failed_login_attempts': 0, 'locked_until': None}
 
     def get_user_by_username(self, username: str) -> Optional[dict]:
         with self._connect() as conn:
@@ -1520,6 +1755,29 @@ class SQLiteRecordStore(RecordStore):
             row = conn.execute("SELECT token_version FROM users WHERE id = ?", (user_id,)).fetchone()
             return int(row['token_version']) if row else 0
 
+    def record_login_failure(self, user_id: str, threshold: int, locked_until: str) -> dict:
+        with self._connect() as conn:
+            conn.execute("""
+                UPDATE users SET
+                    failed_login_attempts = COALESCE(failed_login_attempts, 0) + 1,
+                    locked_until = CASE
+                        WHEN COALESCE(failed_login_attempts, 0) + 1 >= ? THEN ?
+                        ELSE locked_until
+                    END
+                WHERE id = ?
+            """, (int(threshold), locked_until, user_id))
+            conn.commit()
+            row = conn.execute("SELECT * FROM users WHERE id = ?", (user_id,)).fetchone()
+        return dict(row) if row else {}
+
+    def reset_login_failures(self, user_id: str) -> None:
+        with self._connect() as conn:
+            conn.execute(
+                "UPDATE users SET failed_login_attempts = 0, locked_until = NULL WHERE id = ?",
+                (user_id,),
+            )
+            conn.commit()
+
     def claim_orphan_data(self, user_id: str) -> int:
         with self._connect() as conn:
             records_n = conn.execute(
@@ -1539,6 +1797,21 @@ class SQLiteRecordStore(RecordStore):
         with self._connect() as conn:
             row = conn.execute("SELECT COUNT(*) FROM media_assets WHERE owner_id = ?", (owner_id,)).fetchone()
         return int(row[0]) if row else 0
+
+    def list_media_assets(self, owner_id: str = None) -> list:
+        with self._connect() as conn:
+            if owner_id is None:
+                rows = conn.execute(
+                    "SELECT filename, owner_id, created_at FROM media_assets "
+                    "ORDER BY created_at ASC, filename ASC"
+                ).fetchall()
+            else:
+                rows = conn.execute(
+                    "SELECT filename, owner_id, created_at FROM media_assets "
+                    "WHERE owner_id = ? ORDER BY created_at ASC, filename ASC",
+                    (owner_id,),
+                ).fetchall()
+        return [dict(row) for row in rows]
 
     # ---- User Features ----
     def get_user_features(self, owner_id: str) -> Dict[str, Any]:
@@ -1586,15 +1859,17 @@ class SQLiteRecordStore(RecordStore):
         with self._connect() as conn:
             conn.execute("""
                 INSERT OR REPLACE INTO share_links
-                    (token, owner_id, mode_filter, high_score_only, password_hash, revoked, created_at, expires_at)
-                VALUES (?, ?, ?, ?, ?, 0, ?, ?)
+                    (token, owner_id, mode_filter, high_score_only, password_hash, revoked,
+                     failed_attempts, locked_until, created_at, expires_at)
+                VALUES (?, ?, ?, ?, ?, 0, 0, NULL, ?, ?)
             """, (token, owner_id, mode_filter or 'all', 1 if high_score_only else 0,
                   password_hash, now, expires_at))
             conn.commit()
         return {
             'token': token, 'owner_id': owner_id, 'mode_filter': mode_filter or 'all',
             'high_score_only': bool(high_score_only), 'password_hash': password_hash,
-            'revoked': False, 'created_at': now, 'expires_at': expires_at
+            'revoked': False, 'failed_attempts': 0, 'locked_until': None,
+            'created_at': now, 'expires_at': expires_at
         }
 
     def get_share_link(self, token: str) -> Optional[dict]:
@@ -1619,6 +1894,29 @@ class SQLiteRecordStore(RecordStore):
             conn.commit()
             return cur.rowcount > 0
 
+    def record_share_password_failure(self, token: str, threshold: int, locked_until: str) -> dict:
+        with self._connect() as conn:
+            conn.execute("""
+                UPDATE share_links SET
+                    failed_attempts = COALESCE(failed_attempts, 0) + 1,
+                    locked_until = CASE
+                        WHEN COALESCE(failed_attempts, 0) + 1 >= ? THEN ?
+                        ELSE locked_until
+                    END
+                WHERE token = ?
+            """, (int(threshold), locked_until, token))
+            conn.commit()
+            row = conn.execute("SELECT * FROM share_links WHERE token = ?", (token,)).fetchone()
+        return dict(row) if row else {}
+
+    def reset_share_password_failures(self, token: str) -> None:
+        with self._connect() as conn:
+            conn.execute(
+                "UPDATE share_links SET failed_attempts = 0, locked_until = NULL WHERE token = ?",
+                (token,),
+            )
+            conn.commit()
+
     def register_media_asset(self, filename: str, owner_id: str) -> None:
         if not filename or not owner_id:
             return
@@ -1629,6 +1927,20 @@ class SQLiteRecordStore(RecordStore):
                 (filename, owner_id, datetime.now().isoformat())
             )
             conn.commit()
+
+    def cloud_object_is_referenced(self, provider: str, key: str) -> bool:
+        if not provider or not key:
+            return False
+        with self._connect() as conn:
+            rows = conn.execute('SELECT metadata FROM records').fetchall()
+        for row in rows:
+            try:
+                metadata = json.loads(row['metadata']) if row['metadata'] else {}
+            except (TypeError, ValueError):
+                metadata = {}
+            if _metadata_uses_cloud_object(metadata, provider, key):
+                return True
+        return False
 
     def check_media_access(self, filename: str, user_id: str) -> bool:
         if not filename or not user_id:
@@ -1643,12 +1955,38 @@ class SQLiteRecordStore(RecordStore):
             if user_count == 0:
                 return True
 
-            pattern = f"%{filename}%"
-            match = conn.execute(
-                "SELECT id FROM records WHERE owner_id = ? AND (images LIKE ? OR metadata LIKE ?)",
-                (user_id, pattern, pattern),
-            ).fetchone()
-            return match is not None
+            rows = conn.execute(
+                "SELECT images, metadata FROM records WHERE owner_id = ?",
+                (user_id,),
+            ).fetchall()
+
+            for row in rows:
+                try:
+                    images = json.loads(row['images']) if row['images'] else []
+                except (TypeError, ValueError):
+                    images = []
+                if isinstance(images, list) and any(
+                    _image_matches_filename(image, filename) for image in images
+                ):
+                    return True
+                try:
+                    metadata = json.loads(row['metadata']) if row['metadata'] else {}
+                except (TypeError, ValueError):
+                    metadata = {}
+                if _metadata_references_local_filename(metadata, filename):
+                    return True
+            return False
+
+    def unregister_media_asset(self, filename: str, owner_id: str) -> None:
+        if not isinstance(filename, str) or not filename or not owner_id:
+            return
+        filename = os.path.basename(filename)
+        with self._connect() as conn:
+            conn.execute(
+                "DELETE FROM media_assets WHERE filename = ? AND owner_id = ?",
+                (filename, owner_id),
+            )
+            conn.commit()
 
 
 class PostgresRecordStore(RecordStore):
@@ -1662,7 +2000,7 @@ class PostgresRecordStore(RecordStore):
     """
     _USER_COLUMNS = """
         id, username, password_hash, expires_at, partner_id, couple_space_id,
-        is_admin, token_version, created_at
+        is_admin, token_version, failed_login_attempts, locked_until, created_at
     """
     _EXPENSE_COLUMNS = """
         id, record_id, mode, category, amount, currency, description, date,
@@ -1670,7 +2008,7 @@ class PostgresRecordStore(RecordStore):
     """
     _SHARE_COLUMNS = """
         token, owner_id, mode_filter, high_score_only, password_hash, revoked,
-        created_at, expires_at
+        failed_attempts, locked_until, created_at, expires_at
     """
 
     def __init__(self, config: Dict[str, Any]):
@@ -1898,6 +2236,8 @@ class PostgresRecordStore(RecordStore):
                     couple_space_id TEXT NOT NULL DEFAULT '',
                     is_admin INTEGER NOT NULL DEFAULT 0,
                     token_version INTEGER NOT NULL DEFAULT 0,
+                    failed_login_attempts INTEGER NOT NULL DEFAULT 0,
+                    locked_until TEXT,
                     created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
                 )
             """)
@@ -1941,6 +2281,8 @@ class PostgresRecordStore(RecordStore):
                     high_score_only INTEGER NOT NULL DEFAULT 0,
                     password_hash TEXT,
                     revoked INTEGER NOT NULL DEFAULT 0,
+                    failed_attempts INTEGER NOT NULL DEFAULT 0,
+                    locked_until TEXT,
                     created_at TEXT NOT NULL,
                     expires_at TEXT
                 )
@@ -1952,6 +2294,8 @@ class PostgresRecordStore(RecordStore):
             self._ensure_column(cursor, 'users', 'couple_space_id', "TEXT NOT NULL DEFAULT ''")
             admin_added = self._ensure_column(cursor, 'users', 'is_admin', 'INTEGER NOT NULL DEFAULT 0')
             self._ensure_column(cursor, 'users', 'token_version', 'INTEGER NOT NULL DEFAULT 0')
+            self._ensure_column(cursor, 'users', 'failed_login_attempts', 'INTEGER NOT NULL DEFAULT 0')
+            self._ensure_column(cursor, 'users', 'locked_until', 'TEXT')
             if admin_added:
                 cursor.execute("""
                     UPDATE users SET is_admin = 1
@@ -1960,6 +2304,8 @@ class PostgresRecordStore(RecordStore):
                     )
                 """)
             self._ensure_column(cursor, 'expenses', 'owner_id', "TEXT NOT NULL DEFAULT ''")
+            self._ensure_column(cursor, 'share_links', 'failed_attempts', 'INTEGER NOT NULL DEFAULT 0')
+            self._ensure_column(cursor, 'share_links', 'locked_until', 'TEXT')
 
             for statement in (
                 'CREATE INDEX IF NOT EXISTS idx_records_mode ON records(mode)',
@@ -2079,7 +2425,7 @@ class PostgresRecordStore(RecordStore):
                 expected_rev = int(expected_rev)
             except (TypeError, ValueError):
                 return self._record_conflict(record, current_rev)
-            if expected_rev < current_rev:
+            if expected_rev != current_rev:
                 return self._record_conflict(record, current_rev)
 
         new_rev = current_rev + 1
@@ -2184,6 +2530,44 @@ class PostgresRecordStore(RecordStore):
                     )
                 ) AS found
             """, tuple(params + [image_path]))
+            return bool(cursor.fetchone()['found'])
+
+    def media_is_referenced(self, filename: str) -> bool:
+        filename = _safe_share_filename(filename)
+        if not filename:
+            return False
+        image_path = f'/uploads/{filename}'
+
+        with self._connection() as cursor:
+            # 常见的无查询串元素直接走 JSONB containment / GIN。
+            cursor.execute(
+                'SELECT EXISTS (SELECT 1 FROM records WHERE images @> %s::jsonb) AS found',
+                (json.dumps([image_path], ensure_ascii=False),),
+            )
+            if cursor.fetchone()['found']:
+                return True
+
+            # 旧数据的 ?token=... 后缀元素，以及 metadata.images 中的本地文件引用。
+            cursor.execute("""
+                SELECT EXISTS (
+                    SELECT 1 FROM records AS r
+                    WHERE EXISTS (
+                        SELECT 1 FROM jsonb_array_elements_text(
+                            CASE WHEN jsonb_typeof(r.images) = 'array'
+                                 THEN r.images ELSE '[]'::jsonb END
+                        ) AS image(url)
+                        WHERE strpos(image.url, '?') > 0
+                          AND split_part(image.url, '?', 1) = %s
+                    ) OR EXISTS (
+                        SELECT 1 FROM jsonb_array_elements(
+                            CASE WHEN jsonb_typeof(r.metadata -> 'images') = 'array'
+                                 THEN r.metadata -> 'images' ELSE '[]'::jsonb END
+                        ) AS meta(img)
+                        WHERE COALESCE(meta.img ->> 'storage_provider', 'local') = 'local'
+                          AND (meta.img ->> 'filename' = %s OR meta.img ->> 'storage_key' = %s)
+                    )
+                ) AS found
+            """, (image_path, filename, filename))
             return bool(cursor.fetchone()['found'])
 
     def get(self, record_id: str, owner_id: str = None) -> Optional[Dict[str, Any]]:
@@ -2493,6 +2877,8 @@ class PostgresRecordStore(RecordStore):
             'couple_space_id': row.get('couple_space_id') or '',
             'is_admin': int(bool(row.get('is_admin'))),
             'token_version': int(row.get('token_version') or 0),
+            'failed_login_attempts': int(row.get('failed_login_attempts') or 0),
+            'locked_until': row.get('locked_until'),
             'created_at': self._iso(row.get('created_at')),
         }
 
@@ -2528,6 +2914,8 @@ class PostgresRecordStore(RecordStore):
             'created_at': created_at,
             'is_admin': is_admin,
             'token_version': 0,
+            'failed_login_attempts': 0,
+            'locked_until': None,
         }
 
     def get_user_by_username(self, username: str) -> Optional[dict]:
@@ -2561,6 +2949,28 @@ class PostgresRecordStore(RecordStore):
             row = cursor.fetchone()
             return int(row['token_version']) if row else 0
 
+    def record_login_failure(self, user_id: str, threshold: int, locked_until: str) -> dict:
+        with self._connection() as cursor:
+            cursor.execute(f"""
+                UPDATE users SET
+                    failed_login_attempts = COALESCE(failed_login_attempts, 0) + 1,
+                    locked_until = CASE
+                        WHEN COALESCE(failed_login_attempts, 0) + 1 >= %s THEN %s
+                        ELSE locked_until
+                    END
+                WHERE id = %s
+                RETURNING {self._USER_COLUMNS}
+            """, (int(threshold), locked_until, user_id))
+            row = cursor.fetchone()
+        return self._row_to_user(row) if row else {}
+
+    def reset_login_failures(self, user_id: str) -> None:
+        with self._connection() as cursor:
+            cursor.execute(
+                "UPDATE users SET failed_login_attempts = 0, locked_until = NULL WHERE id = %s",
+                (user_id,),
+            )
+
     def claim_orphan_data(self, user_id: str) -> int:
         with self._connection() as cursor:
             cursor.execute(
@@ -2579,7 +2989,8 @@ class PostgresRecordStore(RecordStore):
         with self._connection() as cursor:
             cursor.execute(
                 'SELECT id, username, password_hash, expires_at, partner_id, couple_space_id, '
-                'created_at, is_admin, token_version FROM users ORDER BY created_at ASC, id ASC'
+                'created_at, is_admin, token_version, failed_login_attempts, locked_until '
+                'FROM users ORDER BY created_at ASC, id ASC'
             )
             return [dict(row) for row in cursor.fetchall()]
 
@@ -2588,6 +2999,27 @@ class PostgresRecordStore(RecordStore):
             cursor.execute('SELECT COUNT(*) AS count FROM media_assets WHERE owner_id = %s', (owner_id,))
             row = cursor.fetchone()
         return int(row['count']) if row else 0
+
+    def list_media_assets(self, owner_id: str = None) -> list:
+        with self._connection() as cursor:
+            if owner_id is None:
+                cursor.execute(
+                    'SELECT filename, owner_id, created_at FROM media_assets '
+                    'ORDER BY created_at ASC, filename ASC'
+                )
+            else:
+                cursor.execute(
+                    'SELECT filename, owner_id, created_at FROM media_assets '
+                    'WHERE owner_id = %s ORDER BY created_at ASC, filename ASC',
+                    (owner_id,),
+                )
+            rows = cursor.fetchall()
+        records = []
+        for row in rows:
+            item = dict(row)
+            item['created_at'] = self._iso(item.get('created_at'))
+            records.append(item)
+        return records
 
     # ---- User Features ----
     def get_user_features(self, owner_id: str) -> Dict[str, Any]:
@@ -2630,6 +3062,8 @@ class PostgresRecordStore(RecordStore):
         item['expires_at'] = self._iso(item.get('expires_at'))
         item['high_score_only'] = int(bool(item.get('high_score_only')))
         item['revoked'] = int(bool(item.get('revoked')))
+        item['failed_attempts'] = int(item.get('failed_attempts') or 0)
+        item['locked_until'] = item.get('locked_until')
         return item
 
     def create_share_link(self, owner_id: str, token: str, mode_filter: str = 'all',
@@ -2640,14 +3074,17 @@ class PostgresRecordStore(RecordStore):
             cursor.execute("""
                 INSERT INTO share_links (
                     token, owner_id, mode_filter, high_score_only,
-                    password_hash, revoked, created_at, expires_at
-                ) VALUES (%s, %s, %s, %s, %s, 0, %s, %s)
+                    password_hash, revoked, failed_attempts, locked_until,
+                    created_at, expires_at
+                ) VALUES (%s, %s, %s, %s, %s, 0, 0, NULL, %s, %s)
                 ON CONFLICT(token) DO UPDATE SET
                     owner_id = EXCLUDED.owner_id,
                     mode_filter = EXCLUDED.mode_filter,
                     high_score_only = EXCLUDED.high_score_only,
                     password_hash = EXCLUDED.password_hash,
                     revoked = 0,
+                    failed_attempts = 0,
+                    locked_until = NULL,
                     created_at = EXCLUDED.created_at,
                     expires_at = EXCLUDED.expires_at
             """, (
@@ -2666,6 +3103,8 @@ class PostgresRecordStore(RecordStore):
             'high_score_only': bool(high_score_only),
             'password_hash': password_hash,
             'revoked': False,
+            'failed_attempts': 0,
+            'locked_until': None,
             'created_at': now,
             'expires_at': expires_at,
         }
@@ -2697,6 +3136,28 @@ class PostgresRecordStore(RecordStore):
             )
             return cursor.rowcount > 0
 
+    def record_share_password_failure(self, token: str, threshold: int, locked_until: str) -> dict:
+        with self._connection() as cursor:
+            cursor.execute(f"""
+                UPDATE share_links SET
+                    failed_attempts = COALESCE(failed_attempts, 0) + 1,
+                    locked_until = CASE
+                        WHEN COALESCE(failed_attempts, 0) + 1 >= %s THEN %s
+                        ELSE locked_until
+                    END
+                WHERE token = %s
+                RETURNING {self._SHARE_COLUMNS}
+            """, (int(threshold), locked_until, token))
+            row = cursor.fetchone()
+        return self._row_to_share_link(row) if row else {}
+
+    def reset_share_password_failures(self, token: str) -> None:
+        with self._connection() as cursor:
+            cursor.execute(
+                "UPDATE share_links SET failed_attempts = 0, locked_until = NULL WHERE token = %s",
+                (token,),
+            )
+
     # ---- Media Assets Ownership ----
     def register_media_asset(self, filename: str, owner_id: str) -> None:
         if not filename or not owner_id:
@@ -2710,6 +3171,18 @@ class PostgresRecordStore(RecordStore):
                     owner_id = EXCLUDED.owner_id,
                     created_at = EXCLUDED.created_at
             """, (filename, owner_id, datetime.now().isoformat()))
+
+    def cloud_object_is_referenced(self, provider: str, key: str) -> bool:
+        if not provider or not key:
+            return False
+        with self._connection() as cursor:
+            cursor.execute('SELECT metadata FROM records')
+            rows = cursor.fetchall()
+        for row in rows:
+            metadata = self._json_value(row.get('metadata'), {})
+            if _metadata_uses_cloud_object(metadata, provider, key):
+                return True
+        return False
 
     def check_media_access(self, filename: str, user_id: str) -> bool:
         if not filename or not user_id:
@@ -2728,13 +3201,31 @@ class PostgresRecordStore(RecordStore):
             if cursor.fetchone()['count'] == 0:
                 return True
 
-            pattern = f'%{filename}%'
             cursor.execute(
-                'SELECT id FROM records WHERE owner_id = %s '
-                'AND (images::text LIKE %s OR metadata::text LIKE %s) LIMIT 1',
-                (user_id, pattern, pattern),
+                'SELECT images, metadata FROM records WHERE owner_id = %s',
+                (user_id,),
             )
-            return cursor.fetchone() is not None
+            rows = cursor.fetchall()
+            for row in rows:
+                images = self._json_value(row.get('images'), [])
+                if isinstance(images, list) and any(
+                    _image_matches_filename(image, filename) for image in images
+                ):
+                    return True
+                metadata = self._json_value(row.get('metadata'), {})
+                if _metadata_references_local_filename(metadata, filename):
+                    return True
+            return False
+
+    def unregister_media_asset(self, filename: str, owner_id: str) -> None:
+        if not isinstance(filename, str) or not filename or not owner_id:
+            return
+        filename = os.path.basename(filename)
+        with self._connection() as cursor:
+            cursor.execute(
+                'DELETE FROM media_assets WHERE filename = %s AND owner_id = %s',
+                (filename, owner_id),
+            )
 
 
 

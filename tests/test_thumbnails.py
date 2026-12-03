@@ -2,6 +2,8 @@
 import io
 import os
 from pathlib import Path
+import threading
+import time
 
 from PIL import Image
 
@@ -155,3 +157,146 @@ def test_invalid_image_returns_error_instead_of_original(client, auth_header):
     assert response.status_code == 422
     assert response.data != original.read_bytes()
     assert not _cache_path(original.name).exists()
+
+
+def test_oversized_image_returns_422_without_cache(client, auth_header, monkeypatch):
+    """像素上限在 EXIF 旋转/缩放之前生效，超限直接 422 且不产出缓存。"""
+    original = Path(helpers.UPLOAD_FOLDER) / 'oversized.jpg'
+    original.write_bytes(_jpeg_bytes(size=(1200, 600)).getvalue())
+    _create_record(client, auth_header, original.name)
+    monkeypatch.setattr(helpers, 'IMAGE_MAX_PIXELS', 1000)
+
+    response = client.get(f'/uploads/{original.name}?variant=thumb', headers=auth_header)
+    assert response.status_code == 422
+    assert not _cache_path(original.name).exists()
+
+
+def test_decompression_bomb_error_is_converted_to_422(client, auth_header, monkeypatch):
+    original = Path(helpers.UPLOAD_FOLDER) / 'bomb.jpg'
+    original.write_bytes(_jpeg_bytes(size=(100, 100)).getvalue())
+    _create_record(client, auth_header, original.name)
+
+    def bomb_open(*args, **kwargs):
+        raise Image.DecompressionBombError('decompression bomb')
+
+    monkeypatch.setattr(helpers.Image, 'open', bomb_open)
+    response = client.get(f'/uploads/{original.name}?variant=thumb', headers=auth_header)
+    assert response.status_code == 422
+    assert not _cache_path(original.name).exists()
+
+
+def test_orientation_1_skips_exif_transpose(client, monkeypatch):
+    """EXIF 方向为 1 时直接使用原图，不做无意义的旋转/复制。"""
+    original = Path(helpers.UPLOAD_FOLDER) / 'orientation-one.jpg'
+    original.write_bytes(_jpeg_bytes(size=(1000, 500), orientation=1).getvalue())
+
+    real_transpose = helpers.ImageOps.exif_transpose
+    transpose_calls = []
+
+    def tracked_transpose(image, *args, **kwargs):
+        transpose_calls.append(image)
+        return real_transpose(image, *args, **kwargs)
+
+    monkeypatch.setattr(helpers.ImageOps, 'exif_transpose', tracked_transpose)
+    thumbnail = helpers.get_or_create_thumbnail(original.name)
+    assert thumbnail and Path(thumbnail).is_file()
+    assert transpose_calls == []
+    with Image.open(thumbnail) as cached:
+        assert cached.size == (640, 320)
+
+
+def test_orientation_6_transposes_before_scaling(client, monkeypatch):
+    original = Path(helpers.UPLOAD_FOLDER) / 'orientation-six.jpg'
+    original.write_bytes(_jpeg_bytes(size=(1000, 500), orientation=6).getvalue())
+
+    real_transpose = helpers.ImageOps.exif_transpose
+    transpose_calls = []
+
+    def tracked_transpose(image, *args, **kwargs):
+        transpose_calls.append(image)
+        return real_transpose(image, *args, **kwargs)
+
+    monkeypatch.setattr(helpers.ImageOps, 'exif_transpose', tracked_transpose)
+    thumbnail = helpers.get_or_create_thumbnail(original.name)
+    assert thumbnail and Path(thumbnail).is_file()
+    assert len(transpose_calls) == 1
+    with Image.open(thumbnail) as cached:
+        assert cached.size == (320, 640)
+
+
+def test_thumbnail_semaphore_limits_concurrent_generation(monkeypatch, tmp_path):
+    upload_dir = tmp_path / 'uploads'
+    upload_dir.mkdir()
+    monkeypatch.setattr(helpers, 'UPLOAD_FOLDER', str(upload_dir))
+    monkeypatch.setattr(helpers, '_THUMBNAIL_SEMAPHORE', threading.BoundedSemaphore(1))
+
+    filenames = ['concurrent-a.jpg', 'concurrent-b.jpg']
+    for name in filenames:
+        (upload_dir / name).write_bytes(
+            _jpeg_bytes(size=(1000, 500), orientation=6).getvalue()
+        )
+        assert (upload_dir / name).is_file()
+
+    active = 0
+    max_active = 0
+    lock = threading.Lock()
+    real_transpose = helpers.ImageOps.exif_transpose
+
+    def slow_transpose(image, *args, **kwargs):
+        nonlocal active, max_active
+        with lock:
+            active += 1
+            max_active = max(max_active, active)
+        try:
+            time.sleep(0.2)
+            return real_transpose(image, *args, **kwargs)
+        finally:
+            with lock:
+                active -= 1
+
+    monkeypatch.setattr(helpers.ImageOps, 'exif_transpose', slow_transpose)
+    results = {}
+    errors = {}
+
+    def worker(filename):
+        try:
+            results[filename] = helpers.get_or_create_thumbnail(filename)
+        except Exception as exc:  # pragma: no cover - 失败时用于断言
+            errors[filename] = exc
+
+    threads = [threading.Thread(target=worker, args=(name,)) for name in filenames]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join(timeout=30)
+
+    assert errors == {}
+    assert results == {
+        name: str(_cache_path(name)) for name in filenames
+    }, results
+    assert max_active == 1
+
+
+def test_thumbnail_cache_eviction_removes_oldest_first(monkeypatch, tmp_path):
+    upload_dir = tmp_path / 'uploads'
+    cache_dir = upload_dir / '.thumbnails'
+    cache_dir.mkdir(parents=True)
+    monkeypatch.setattr(helpers, 'UPLOAD_FOLDER', str(upload_dir))
+    monkeypatch.setenv('THUMBNAIL_CACHE_MAX_FILES', '2')
+
+    oldest = cache_dir / 'oldest.webp'
+    newer = cache_dir / 'newer.webp'
+    oldest.write_bytes(b'oldest')
+    newer.write_bytes(b'newer')
+    os.utime(oldest, ns=(1_000_000_000, 1_000_000_000))
+    os.utime(newer, ns=(2_000_000_000, 2_000_000_000))
+
+    source = upload_dir / 'source.jpg'
+    source.write_bytes(_jpeg_bytes(size=(200, 100), orientation=1).getvalue())
+    thumbnail = helpers.get_or_create_thumbnail(source.name)
+    assert thumbnail and Path(thumbnail).is_file()
+
+    # 新生成的缓存保留，最旧的一个被裁剪掉，次旧保留。
+    assert not oldest.exists()
+    assert newer.is_file()
+    assert _cache_path(source.name).is_file()

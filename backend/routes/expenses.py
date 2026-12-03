@@ -74,9 +74,15 @@ def update_expense(expense_id):
     data = request.get_json()
     if not data:
         return jsonify({'error': '无效的数据'}), 400
-    
+
+    record_id = data.get('record_id')
+    if record_id:
+        # 与创建费用一致：关联记录必须存在且属于当前用户，避免外键错误变成 500。
+        if not get_record_store().get(record_id, g.current_user['user_id']):
+            return jsonify({'error': '关联记录不存在或无权访问'}), 400
+
     expense = {
-        'record_id': data.get('record_id'),
+        'record_id': record_id,
         'mode': data.get('mode', 'travel'),
         'category': data.get('category', '其他'),
         'amount': parse_float(data.get('amount')) or 0,

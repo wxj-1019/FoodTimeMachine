@@ -579,6 +579,136 @@ def test_media_asset_and_share_store_contracts(store):
     assert store.list_share_links(user_a['id']) == []
 
 
+def test_postgres_media_is_referenced_matches_images_rules_and_local_metadata(store):
+    """任意属主的记录引用（images 精确元素 / 旧版 ?query 后缀 / 本地 metadata 条目）都算数。"""
+    _create_user(store, 'a')
+    _create_user(store, 'b')
+    _pg_record(store, 'exact', images=['/uploads/shared.png'])
+    _pg_record(store, 'legacy', images=['/uploads/legacy.png?token=abc&size=2'])
+    _pg_record(store, 'prefix-only', images=['/uploads/notexact.png?token=abc', '/uploads/exact.png.backup'])
+    _pg_record(store, 'meta-local', images=[], metadata={'images': [
+        {'filename': 'meta-local.png', 'storage_provider': 'local'},
+        {'storage_key': 'meta-key.jpg'},
+        {'filename': 'meta-cloud.png', 'storage_provider': 'aliyun'},
+        {'filename': 'meta-null.png', 'storage_provider': None},
+    ]})
+    # 退化数据：非字符串元素、非对象 / 非数组的 metadata.images 都不能让引用查询出错。
+    _pg_record(store, 'degenerate', images=[5, None, {'x': 1}],
+               metadata={'images': ['plain-string', 7, None, ['x'], {'filename': 'loose.png'}]})
+    _pg_record(store, 'dict-shaped', metadata={'images': {'nested': {'filename': 'dict-shaped.png'}}})
+    _pg_record(store, 'other-owner', owner_id='owner-b', images=['/uploads/other-owner.png'])
+
+    for referenced in ('shared.png', 'legacy.png', 'notexact.png', 'exact.png.backup', 'other-owner.png',
+                       'meta-local.png', 'meta-key.jpg', 'meta-null.png', 'loose.png'):
+        assert store.media_is_referenced(referenced) is True, referenced
+    for unreferenced in ('meta-cloud.png', 'exact.png', 'dict-shaped.png', 'missing.png'):
+        assert store.media_is_referenced(unreferenced) is False, unreferenced
+    # 不是合法文件名的输入永远视为“无引用”。
+    for invalid in ('shared.png?token=abc', 'shared.png/', '..', '', None, 7):
+        assert store.media_is_referenced(invalid) is False, invalid
+
+    # 引用判定不依赖 media_assets 登记（迁移来的行没有登记）。
+    assert store.count_media_assets('owner-a') == 0
+    _pg_record(store, 'unregistered', images=['/uploads/unregistered.png'])
+    assert store.media_is_referenced('unregistered.png') is True
+    assert store.count_media_assets('owner-a') == 0
+
+    # 共享引用：删掉一条仍然被引用，删掉最后一条才不再被引用。
+    _pg_record(store, 'second-referrer', owner_id='owner-c', images=['/uploads/shared.png'])
+    assert store.delete('exact', 'owner-a')['id'] == 'exact'
+    assert store.media_is_referenced('shared.png') is True
+    assert store.delete('second-referrer', 'owner-c')['id'] == 'second-referrer'
+    assert store.media_is_referenced('shared.png') is False
+
+
+def test_postgres_media_is_referenced_fast_path_uses_gin_index(store):
+    _pg_record(store, 'indexed', images=['/uploads/indexed.png'])
+
+    with store._connection() as cursor:
+        cursor.execute('SET LOCAL enable_seqscan = off')
+        cursor.execute("""
+            EXPLAIN (COSTS OFF)
+            SELECT EXISTS (SELECT 1 FROM records WHERE images @> '["/uploads/indexed.png"]'::jsonb)
+        """)
+        plan = '\n'.join(row['QUERY PLAN'] for row in cursor.fetchall()).lower()
+    assert 'idx_records_images_gin' in plan
+
+
+def test_postgres_unregister_media_asset_only_frees_slot_of_matching_owner(store):
+    user_a = _create_user(store, 'a')
+    user_b = _create_user(store, 'b')
+    store.register_media_asset('quota.png', user_a['id'])
+    store.register_media_asset('shared-slot.png', user_b['id'])
+
+    # 属主不匹配 / 缺失时不删除登记，配额名额保持占用。
+    store.unregister_media_asset('quota.png', user_b['id'])
+    store.unregister_media_asset('quota.png', None)
+    store.unregister_media_asset('quota.png', '')
+    assert store.count_media_assets(user_a['id']) == 1
+    assert store.check_media_access('quota.png', user_a['id']) is True
+
+    # 属主匹配时注销；重复调用与从未登记的文件名都是安全的空操作。
+    store.unregister_media_asset('quota.png', user_a['id'])
+    store.unregister_media_asset('quota.png', user_a['id'])
+    store.unregister_media_asset('never-registered.png', user_a['id'])
+    store.unregister_media_asset(None, user_a['id'])
+    assert store.count_media_assets(user_a['id']) == 0
+    # 其他属主的登记不受影响。
+    assert store.count_media_assets(user_b['id']) == 1
+    assert store.check_media_access('shared-slot.png', user_b['id']) is True
+
+
+def test_postgres_record_delete_releases_only_unreferenced_media_and_quota(postgres_client, tmp_path):
+    """通过 API 走完整链路：PostgreSQL 行不含 owner_id，路由仍需把属主传到配额注销。"""
+    from backend import helpers as helpers_module
+
+    _, headers = _register(postgres_client, 'pg_media_owner')
+    uploads = tmp_path / 'uploads'
+    shared = uploads / 'pg-shared.png'
+    owned = uploads / 'pg-owned.png'
+    thumbnail = uploads / '.thumbnails' / 'pg-owned.png.webp'
+    for path in (shared, owned):
+        path.write_bytes(b'asset')
+    thumbnail.parent.mkdir(parents=True, exist_ok=True)
+    thumbnail.write_bytes(b'cached webp')
+    upload = postgres_client.post('/api/upload', headers=headers, data={
+        'file': (io.BytesIO(PNG_1PX), 'registered.png'),
+    }, content_type='multipart/form-data')
+    assert upload.status_code == 200, upload.get_data(as_text=True)
+    registered_url = upload.get_json()['url']
+    registered = uploads / upload.get_json()['filename']
+
+    for record_id, images in (
+        ('pg-shared-a', ['/uploads/pg-shared.png']),
+        ('pg-shared-b', ['/uploads/pg-shared.png']),
+        ('pg-owned', ['/uploads/pg-owned.png', registered_url]),
+    ):
+        created = postgres_client.post('/api/records', headers=headers, json={
+            'id': record_id, 'mode': 'food', 'title': record_id, 'images': images,
+        })
+        assert created.status_code == 201, created.get_data(as_text=True)
+
+    store = helpers_module.get_record_store()
+    owner_id = store.list_users()[0]['id']
+    assert store.count_media_assets(owner_id) == 1
+
+    # 删除第一条共享引用：文件保留且仍可读取
+    assert postgres_client.delete('/api/records/pg-shared-a', headers=headers).status_code == 200
+    assert shared.is_file()
+    assert postgres_client.get('/uploads/pg-shared.png', headers=headers).status_code == 200
+
+    # 删除最后一条共享引用：文件释放
+    assert postgres_client.delete('/api/records/pg-shared-b', headers=headers).status_code == 200
+    assert not shared.exists()
+
+    # 删除最后一条独占引用：原图、缩略图缓存与配额登记一起释放
+    assert postgres_client.delete('/api/records/pg-owned', headers=headers).status_code == 200
+    assert not owned.exists() and not thumbnail.exists()
+    assert not registered.exists()
+    assert store.count_media_assets(owner_id) == 0
+    assert helpers_module.UPLOAD_FOLDER == str(uploads)
+
+
 def test_postgres_api_records_share_and_owner_conflict(postgres_client):
     first, headers_a = _register(postgres_client, 'api_first_admin')
     second, headers_b = _register(postgres_client, 'api_second_user')
@@ -1017,3 +1147,82 @@ def test_postgres_delete_update_race_never_resurrects_record(postgres_client):
         assert postgres_client.get(
             f'/api/records/{record_id}', headers=headers,
         ).status_code == 404
+
+def test_postgres_login_lockout_and_recovery(postgres_client, monkeypatch):
+    """连续失败锁定按账号计数，跨请求生效；窗口过后正确密码恢复并清零。"""
+    from datetime import datetime, timedelta
+    from backend.routes import auth as auth_routes
+
+    _register(postgres_client, 'pg_lock_user')
+    for _ in range(5):
+        resp = postgres_client.post('/api/auth/login', json={
+            'username': 'pg_lock_user', 'password': 'wrongpass123',
+        })
+        assert resp.status_code == 401
+    blocked = postgres_client.post('/api/auth/login', json={
+        'username': 'pg_lock_user', 'password': 'testpass123',
+    })
+    assert blocked.status_code == 401
+
+    future = datetime.now() + timedelta(minutes=16)
+    monkeypatch.setattr(auth_routes, '_now', lambda: future)
+    recovered = postgres_client.post('/api/auth/login', json={
+        'username': 'pg_lock_user', 'password': 'testpass123',
+    })
+    assert recovered.status_code == 200, recovered.get_data(as_text=True)
+
+
+def test_postgres_share_password_lockout_keeps_signed_media(postgres_client, monkeypatch):
+    """分享密码连续错误锁定；锁定不影响已签发的媒体令牌，窗口过后可重新解锁。"""
+    from datetime import datetime, timedelta
+    from backend.routes import share as share_routes
+
+    _, headers = _register(postgres_client, 'pg_share_lock')
+    created = postgres_client.post('/api/records', headers=headers, json={
+        'id': 'pg-share-lock-record', 'mode': 'food', 'title': '锁定分享',
+    })
+    assert created.status_code == 201
+    share = postgres_client.post('/api/share-links', headers=headers, json={
+        'modeFilter': 'all', 'password': 'pgshare9527',
+    })
+    assert share.status_code == 201, share.get_data(as_text=True)
+    token = share.get_json()['token']
+
+    unlocked = postgres_client.post(f'/api/share/{token}', json={'password': 'pgshare9527'})
+    assert unlocked.status_code == 200
+    media_url = unlocked.get_json()['records'][0]['images'][0] if unlocked.get_json()['records'][0]['images'] else None
+
+    for _ in range(5):
+        assert postgres_client.post(f'/api/share/{token}', json={'password': 'wrong-pass'}).status_code == 401
+    blocked = postgres_client.post(f'/api/share/{token}', json={'password': 'pgshare9527'})
+    assert blocked.status_code == 401
+    assert blocked.get_json() == {'error': '密码错误', 'need_password': True}
+    if media_url:
+        assert postgres_client.get(media_url).status_code == 200
+
+    future = datetime.now() + timedelta(minutes=16)
+    monkeypatch.setattr(share_routes, '_now', lambda: future)
+    recovered = postgres_client.post(f'/api/share/{token}', json={'password': 'pgshare9527'})
+    assert recovered.status_code == 200, recovered.get_data(as_text=True)
+
+
+def test_postgres_media_access_requires_exact_references(store):
+    """未登记文件的回退判断只认精确引用，metadata 中的普通字符串不能越权。"""
+    owner_a = store.create_user('pg-acl-a', 'pg_acl_a', 'hash')
+    owner_b = store.create_user('pg-acl-b', 'pg_acl_b', 'hash')
+    store.create({
+        'id': 'pg-acl-record-a', 'mode': 'travel', 'title': 'A 的图',
+        'images': ['/uploads/pg-acl-photo.jpg'],
+    }, owner_a['id'])
+    store.create({
+        'id': 'pg-acl-record-b', 'mode': 'travel', 'title': 'B 的记录',
+        'images': [], 'metadata': {'note': 'pg-acl-photo.jpg'},
+    }, owner_b['id'])
+
+    assert store.check_media_access('pg-acl-photo.jpg', owner_a['id']) is True
+    assert store.check_media_access('pg-acl-photo.jpg', owner_b['id']) is False
+
+    current = store.get('pg-acl-record-b', owner_b['id'])
+    current['metadata'] = {'images': [{'filename': 'pg-acl-photo.jpg', 'storage_provider': 's3'}]}
+    store.update('pg-acl-record-b', current, owner_b['id'])
+    assert store.check_media_access('pg-acl-photo.jpg', owner_b['id']) is False

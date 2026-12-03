@@ -2,11 +2,25 @@
 足迹 - 用户扩展功能数据 API 蓝图
 支持行程规划、愿望清单、食材库、纪念日、爱情笔记、约会计划、情侣任务等多端云同步。
 """
+import json
+import os
+
 from flask import Blueprint, request, jsonify, g
 from backend.auth import login_required
 from backend.helpers import get_record_store
 
 features_bp = Blueprint('features', __name__)
+
+DEFAULT_MAX_FEATURE_BYTES = 1024 * 1024
+
+
+def _max_feature_bytes() -> int:
+    """单次特性数据的序列化字节上限；非法/非正数回退到默认 1MB。"""
+    try:
+        value = int(os.environ.get('MAX_FEATURE_BYTES', str(DEFAULT_MAX_FEATURE_BYTES)))
+    except (TypeError, ValueError):
+        return DEFAULT_MAX_FEATURE_BYTES
+    return value if value > 0 else DEFAULT_MAX_FEATURE_BYTES
 
 ALLOWED_FEATURES = {
     'travel_plans',
@@ -64,6 +78,11 @@ def save_feature(feature_key: str):
 
     # 兼容直接传数组或传 {'data': [...]}
     data = body.get('data', body) if isinstance(body, dict) and 'data' in body else body
+
+    max_bytes = _max_feature_bytes()
+    serialized_bytes = len(json.dumps(data, ensure_ascii=False, separators=(',', ':')).encode('utf-8'))
+    if serialized_bytes > max_bytes:
+        return jsonify({'error': f'数据过大，单次不能超过 {max_bytes} 字节'}), 413
 
     store = get_record_store()
     user_id = g.current_user['user_id']

@@ -1,5 +1,5 @@
 // Service Worker for PWA
-const CACHE_NAME = 'footprint-v27-query-media-performance';
+const CACHE_NAME = 'footprint-v29-atomic-offline-cleanup';
 const APP_SHELL = [
     './',
     './index.html',
@@ -21,7 +21,6 @@ const APP_SHELL = [
     './js/storage.js',
     './js/replay.js',
     './js/dialog.js',
-    './js/quick-catch.js',
     './js/food-wheel.js',
     './js/coord-transform.js',
     './js/nearby-food.js',
@@ -34,6 +33,7 @@ const APP_SHELL = [
     './js/love-capsule.js',
     './js/icons.js',
     './js/motion.js',
+    './js/map-loader.js',
     './icons/icon-192.svg',
     './icons/icon-512.svg',
     './icons/shortcut-add.svg',

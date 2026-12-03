@@ -57,6 +57,9 @@
 - `GET /uploads/<filename>?variant=thumb&token=<media_token>` 返回最大边 640px 的 WebP 缩略图，首次请求生成并缓存，旧上传同样适用；无 variant 或 `variant=full` 返回原图，未知变体返回 `400`。
 - 分享图片使用同一参数：`GET /api/share/<token>/media/<filename>?variant=thumb&mt=<signed>`。`mt` 的签名内容与有效期不变，记录 JSON 和画廊仍使用原始 URL。
 - 认证与 owner/share 权限先于缩略图生成；云存储和外部图片不提供该变体。
+- **解压炸弹防护**：`Image.open` 只读取文件头，像素总数超过 `IMAGE_MAX_PIXELS`（默认 `80000000`）时在 EXIF 旋转与缩略图缩放前直接返回 `422`；Pillow 抛出的 `DecompressionBombError` 同样映射为 `422`，不会生成缓存。
+- **并发与容量**：同时生成缩略图的请求受 `THUMBNAIL_MAX_CONCURRENCY`（默认 `2`）限制，等待超过 30 秒返回 `422`；`.thumbnails` 缓存按修改时间保留最新的 `THUMBNAIL_CACHE_MAX_FILES`（默认 `2000`）个 `.webp`，超出部分自动清理。
+- EXIF 方向为 `1` 或缺失时直接使用原图；其他方向先按 EXIF 旋转再缩放。
 
 **数据隔离:**
 
@@ -115,6 +118,16 @@
 - `400`: 用户名或密码为空
 - `401`: 用户名或密码错误
 
+**登录失败锁定:** 同一账号连续 5 次密码错误后锁定 15 分钟。锁定期间即使密码正确也返回与密码错误完全相同的 `401`：
+
+```json
+{
+    "error": "用户名或密码错误"
+}
+```
+
+锁定到期后自动恢复，成功登录会清零失败计数。不存在的用户名始终返回同样的 `401`，且不会产生任何账号记录。
+
 ### GET /api/auth/me
 
 获取当前登录用户信息。
@@ -152,7 +165,9 @@
 
 ### GET /api/health
 
-检查服务是否正常运行。无需认证，供容器探针与前端使用。只返回状态，不暴露地图/存储/数据库类型；存储不可用时返回 `503` 与 `{"status": "error"}`。
+检查服务是否正常运行。无需认证，供容器探针与前端使用。只返回状态，不暴露地图/存储/数据库类型。
+
+除存储连通性外，还会在上传目录写入并删除临时探针文件，并检查剩余磁盘空间不低于 `MIN_FREE_DISK_MB`（默认 200MB）。存储不可用、上传目录不可写或磁盘空间不足时返回 `503` 与 `{"status": "error"}`。
 
 **响应示例:**
 ```json
@@ -288,7 +303,10 @@
 
 ### POST /api/records/import
 
-批量导入记录。设置页导入 JSON 时会调用该接口；`replace=true` 在单个存储事务中按当前用户应用差异：保留 ID 的记录原地更新，新增 ID 插入，未包含在导入中的当前用户记录才删除。任一写入失败会回滚整批，保留 ID 的账单关联不会因导入被断开。
+批量导入记录。设置页导入 JSON 时会调用该接口。记录可带 `revision`（正整数）：带版本时必须与线上当前版本精确相等，否则按版本冲突处理；不带版本时保持旧客户端的最后写入语义。
+
+- `replace=true`：在单个存储事务中按当前用户应用差异，保留 ID 的记录原地更新，新增 ID 插入，未包含在导入中的当前用户记录才删除。任一写入失败或任一记录版本冲突都会回滚整批并返回 `409`，因此用较旧的导出覆盖新数据会被拒绝（先导出最新数据，或清空线上记录后再导入）。
+- `replace=false`（默认）：逐条合并，单条冲突不会中断整批。已存在的记录按版本规则更新；并发删除后按新增处理；重放返回已存在的记录计入跳过。
 
 **请求体:**
 ```json
@@ -300,7 +318,8 @@
             "mode": "travel",
             "title": "北京旅行",
             "date": "2026-01-01",
-            "images": []
+            "images": [],
+            "revision": 3
         }
     ]
 }
@@ -311,13 +330,21 @@
 {
     "message": "导入成功",
     "count": 1,
-    "records": [...]
+    "records": [{"id": "record-1", "revision": 4}],
+    "created": 0,
+    "updated": 1,
+    "skipped": [],
+    "conflicts": []
 }
 ```
 
+`count` 是成功写入的条数，`records` 返回实际存储的内容；`skipped` 为 `[{id, reason}]`，`conflicts` 为 `[{id, current_revision, current_record}]`。
+
+删除、清空、更新和导入成功后，服务端会在数据库提交之后再清理媒体：只有不再被任何记录引用的本地图片才会被删除，并同步释放上传配额。
+
 ### DELETE /api/records
 
-清空全部记录，并尝试删除关联的本地/云端图片。
+清空全部记录（原子操作），成功后清理不再被引用的图片。
 
 **响应:**
 ```json
@@ -652,6 +679,40 @@
 
 ---
 
+## 只读分享
+
+分享链接可选择密码保护、有效期（1/7/30/90/365 天）与记录筛选条件。
+
+### POST /api/share/<token>
+
+公开获取分享数据。带密码的分享请求体为 `{"password": "<明文密码>"}`；校验成功后图片地址会带上短时效签名令牌 `mt`，明文密码不会进入 URL。
+
+**密码错误 / 需要密码 / 锁定期间统一返回 `401`：**
+```json
+{
+    "error": "密码错误",
+    "need_password": true
+}
+```
+
+**密码失败锁定:** 同一分享连续 5 次非空错误密码后锁定 15 分钟。锁定期间即使密码正确也返回上述完全相同的 `401`；空密码只提示需要密码，不累计失败次数。锁定到期后计数清零。
+
+已签发的媒体签名令牌（`GET /api/share/<token>/media/<filename>?mt=...`）不受分享入口锁定影响，在令牌有效期内仍可访问。
+
+### POST /api/share-links
+
+创建分享链接（需登录）。请求体：`modeFilter`（`all`/`food`/`travel`）、`highScoreOnly`、`password`（至少 8 位）、`expiresInDays`。
+
+### GET /api/share-links
+
+列出当前用户的分享链接（不返回密码哈希）。
+
+### DELETE /api/share-links/<token>
+
+撤销分享链接。
+
+---
+
 ## 数据导出
 
 所有导出接口均返回文件下载（`Content-Disposition: attachment`），导出内容为当前登录用户自己的记录。导出前请确保已携带 Token。
@@ -730,11 +791,46 @@
 
 - **请求头**: `Authorization: Bearer <管理员 token>`
 - **Content-Type**: `multipart/form-data`
+- **查询参数**: `dry_run`（可选，`1` / `true` / `yes`）。为真时只预演，绝不创建目录、登记媒体或写入记录/费用/特性/分享。
 - **表单字段**: `file` (上传 .zip 文件)
-- **响应**: `200 OK`
+
+**dry_run 预演响应**: `200 OK`
 ```json
 {
     "success": true,
+    "dry_run": true,
+    "message": "恢复预演完成：未写入任何数据库或媒体文件",
+    "checksum_status": "verified",
+    "missing_media": [],
+    "records": {
+        "would_create": 2,
+        "would_update": 1,
+        "would_skip": 1,
+        "conflicts": [
+            {"id": "rec_001", "supplied_revision": 1, "current_revision": 3}
+        ]
+    },
+    "features": {"would_create": 1, "would_update": 2},
+    "expenses": {"would_create": 1, "would_skip": 2},
+    "share_links": {"would_create": 1, "would_skip": 1},
+    "media": {"would_publish": 1, "would_fill_missing": 2, "would_skip": 1},
+    "details": {
+        "media": {
+            "would_publish": ["abc123.jpg"],
+            "would_fill_missing": ["missing-in-target.jpg"],
+            "would_skip": ["kept-because-record-skipped.jpg"]
+        }
+    }
+}
+```
+- 记录比较按 `(id, 现有 revision)`：新 ID 计 `would_create`；已存在且提供的整数 revision 与当前 revision 不同计 `would_skip` 并列入 `conflicts`；其余已存在记录计 `would_update`。
+- 媒体只做分类：目标缺失计 `would_fill_missing`，目标存在且被将创建/更新的记录引用计 `would_publish`，目标存在但只会被跳过的记录引用计 `would_skip`。`details` 给出各分类的具体 ID/文件名。
+
+**真实恢复响应**: `200 OK`
+```json
+{
+    "success": true,
+    "dry_run": false,
     "message": "全量数据与本地媒体恢复完成，媒体校验通过",
     "partial": false,
     "checksum_status": "verified",
@@ -743,19 +839,58 @@
     "expenses_restored": 12,
     "share_links_restored": 2,
     "media_restored": 15,
+    "media_skipped_existing": 0,
     "missing_media": [],
     "skipped_records": [],
     "skipped_features": [],
     "skipped_expenses": [],
-    "skipped_share_links": []
+    "skipped_share_links": [],
+    "staged_not_published": []
 }
 ```
 
 - `*_restored` 只统计本次实际成功写入的项目；`features_restored` 是成功保存的特性键数量。
 - 记录已存在时使用更新路径；版本/属主冲突进入 `skipped_records`，不计为成功。已存在费用和分享令牌分别进入 `skipped_expenses`、`skipped_share_links`，不会被覆盖；已撤销分享不会因恢复而复活。
+- **媒体暂存后发布**：所有应收录媒体先流式写入 `uploads/.restore-*` 暂存目录，数据库写入全部成功后才发布。仅当文件名被本次实际恢复/更新的记录引用、或目标文件缺失时才用 `os.replace` 原子替换；否则已有文件和同名缩略图保持原样，计入 `media_skipped_existing`。媒体登记在发布成功后写入。暂存目录总会在 `finally` 中清理。
 - 有缺失媒体或任何跳过项时，`partial=true`，`message` 会明确要求核对结果，不再宣称全部完整恢复。缺失文件名同时列在 `missing_media`。
-- **写入过程仍非跨数据库与文件系统的原子事务**：预检通过后的磁盘错误、数据库错误、进程中断等可能留下部分结果，不会自动回滚。应结合跳过项、目标数据和独立数据库备份检查/重试。
+- **运行期失败返回 `500`**：预检通过后的任何异常（暂存、记录/费用/特性/分享写入、媒体发布、登记）返回 `success=false`、`partial=true`、`error`、`stage`，并附带已真实积累的 `records_restored`、`features_restored`、`expenses_restored`、`share_links_restored`、`media_restored`、`skipped_*`、`missing_media` 与 `staged_not_published`（已暂存但未发布也未被有意跳过的文件名）。客户端应据此核对目标数据后重试。
+- **写入过程仍非跨数据库与文件系统的原子事务**：数据库写入与媒体发布先后有序，但磁盘错误、数据库故障、进程中断仍可能留下部分结果，不会自动回滚。应结合 `stage`、进度计数、目标数据和独立数据库备份检查/重试。
 - 该 ZIP 只恢复本地媒体，不下载云存储对象，也不恢复用户账号或运行时密钥。部署恢复步骤见 `docs/DEPLOY-食光机.md`。
+
+### POST /api/admin/media/reclaim
+
+回收不再被任何记录引用、且超过保护期的本地媒体原图、缩略图缓存与媒体登记行。仅管理员可调用。
+
+- **请求头**: `Authorization: Bearer <管理员 token>`
+- **Content-Type**: `application/json`（也可使用查询参数）
+- **查询参数 / JSON 字段**:
+  - `dry_run`: `1` / `true` / `yes` 为预演；默认 `false`
+  - `min_age_days`: 保护天数，默认读取环境变量 `MEDIA_ORPHAN_MIN_AGE_DAYS`（默认 `7`），小于 `0` 时按 `0` 处理
+
+**响应**: `200 OK`
+```json
+{
+    "success": true,
+    "dry_run": false,
+    "min_age_days": 7,
+    "candidates": 5,
+    "results": [
+        {"filename": "abc123.jpg", "status": "deleted", "reason": null, "detail": "bytes=20480"},
+        {"filename": "still-used.jpg", "status": "skipped", "reason": "referenced", "detail": null},
+        {"filename": "just-uploaded.jpg", "status": "skipped", "reason": "too_new", "detail": "age_seconds=120"}
+    ],
+    "would_delete_count": 1,
+    "deleted_count": 1,
+    "bytes_reclaimable": 20480,
+    "bytes_reclaimed": 20480,
+    "errors": 0
+}
+```
+
+- 逐个媒体登记处理：不安全文件名（`unsafe_name`）直接跳过；年龄优先取 `created_at`，缺失或非法时回退文件 mtime；未达保护期计 `too_new`。
+- 删除前必须得到存储层 `media_is_referenced()` 的**明确 `False`**；返回 `True` 计 `referenced`，查询异常计 `error` 并保留文件。实际删除前会再次复查引用关系。
+- 原图已缺失时仍会清理缩略图与登记行（结果 `status=deleted`、`reason=missing_original`）。单项删除/注销失败只计入 `errors` 并继续处理其他项，接口不会抛出异常。
+- 建议先用 `dry_run=1` 核对 `would_delete_count` / `bytes_reclaimable`，再执行真实回收。
 
 ---
 
@@ -892,6 +1027,25 @@
 
 ---
 
+## 扩展功能数据
+
+用户扩展特性（行程、愿望、食材库、纪念日、爱情笔记等）的多端同步接口：
+
+- `GET /api/features`：获取当前用户全部特性
+- `GET /api/features/<feature_key>`：获取单个特性
+- `PUT|POST /api/features/<feature_key>`：保存单个特性（请求体可为数组/对象，或 `{"data": ...}`）
+- `DELETE /api/features/<feature_key>`：删除单个特性
+
+保存时按序列化后的 UTF-8 字节数限制单次数据量：默认 1MB，可用环境变量 `MAX_FEATURE_BYTES` 调整。超过上限返回 `413`：
+
+```json
+{
+    "error": "数据过大，单次不能超过 1048576 字节"
+}
+```
+
+---
+
 ## 错误响应
 
 所有错误响应格式:
@@ -902,13 +1056,25 @@
 }
 ```
 
+**请求 ID:** 所有响应都会回显 `X-Request-ID` 响应头。客户端可传入 8-64 位且仅含 `A-Z a-z 0-9 . _ -` 的 `X-Request-ID`，否则服务端生成新的 32 位十六进制 ID。定位 500 错误时请同时提供服务端日志中的该 ID。
+
+`/api/*` 下未处理异常返回 `500`，并携带请求 ID（非 API 路径返回纯文本 500；404/405 等 HTTP 异常保持标准响应）：
+
+```json
+{
+    "error": "服务器内部错误",
+    "code": 500,
+    "request_id": "5f1c2b3a4d5e6f708192a3b4c5d6e7f8"
+}
+```
+
 常见HTTP状态码:
 - `200`: 成功
 - `201`: 创建成功
 - `400`: 请求参数错误
 - `401`: 未认证或 Token 无效（见 [认证](#认证authentication)）
 - `404`: 资源不存在
-- `413`: 请求体超过大小限制（默认 50MB，可用 `MEDIA_MAX_MB` 调整）
+- `413`: 请求体超过大小限制（上传默认 50MB，可用 `MEDIA_MAX_MB` 调整；扩展特性默认 1MB，可用 `MAX_FEATURE_BYTES` 调整）
 - `500`: 服务器内部错误
 
 ---
@@ -937,3 +1103,7 @@
 | JWT_EXPIRY_HOURS | Token 有效期（小时） | 24 |
 | CORS_ORIGINS | 允许的跨域来源（逗号分隔） | http://localhost:5000,http://127.0.0.1:5000,http://localhost:3000,http://127.0.0.1:3000 |
 | MEDIA_MAX_MB | 单次上传大小限制（MB） | 50 |
+| MAX_FEATURE_BYTES | 单个扩展特性数据序列化后的字节上限 | 1048576（1MB） |
+| MAX_IMPORT_RECORDS | 单次导入记录条数上限；非法/非正数回退默认值 | 1000 |
+| MIN_FREE_DISK_MB | 健康检查与上传要求的最小剩余磁盘空间（MB） | 200 |
+| RATELIMIT_STORAGE_URI | 限流存储地址；非 memory:// 不可用时自动回退 memory:// | memory:// |

@@ -135,17 +135,59 @@
         }
     }, true);
 
-    if (typeof window.confetti === 'function') {
-        const celebrate = window.confetti;
-        window.confetti = function (...args) {
-            return reducedQuery.matches ? Promise.resolve(null) : celebrate.apply(this, args);
-        };
+    const CONFETTI_URL = 'https://cdn.jsdelivr.net/npm/canvas-confetti@1.9.3/dist/confetti.browser.min.js';
+    const CONFETTI_TIMEOUT_MS = 15000;
+    let confettiPromise = null;
+
+    function loadConfetti() {
+        if (typeof window.confetti === 'function') {
+            return Promise.resolve(window.confetti);
+        }
+        if (confettiPromise) return confettiPromise;
+
+        confettiPromise = new Promise(resolve => {
+            const script = document.createElement('script');
+            script.src = CONFETTI_URL;
+            script.async = true;
+            script.setAttribute('data-vendor', 'confetti');
+
+            let settled = false;
+            const finish = fn => {
+                if (settled) return;
+                settled = true;
+                clearTimeout(timer);
+                script.removeEventListener('load', onLoad);
+                script.removeEventListener('error', onError);
+                resolve(typeof fn === 'function' ? fn : null);
+            };
+            const onLoad = () => finish(window.confetti);
+            const onError = () => finish(null);
+            const timer = setTimeout(() => finish(null), CONFETTI_TIMEOUT_MS);
+
+            script.addEventListener('load', onLoad);
+            script.addEventListener('error', onError);
+            (document.head || document.documentElement).appendChild(script);
+        });
+        return confettiPromise;
+    }
+
+    function celebrate(...args) {
+        if (reducedQuery.matches || document.hidden) return Promise.resolve(null);
+        return loadConfetti().then(fn => {
+            if (typeof fn !== 'function' || reducedQuery.matches || document.hidden) return null;
+            try {
+                return fn(...args);
+            } catch (_) {
+                return null;
+            }
+        });
     }
 
     window.AppMotion = {
         reveal,
         refreshResults,
         setDialogState,
+        celebrate,
         get reduced() { return reducedQuery.matches; }
     };
     if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', () => reveal());

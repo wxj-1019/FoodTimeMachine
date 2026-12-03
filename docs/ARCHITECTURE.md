@@ -16,7 +16,7 @@ flowchart TD
         WeChatApp["💬 微信小程序 (Native miniapp)"]
     end
 
-    subgraph DualEngine ["前端智能双模驱动引擎 (frontend/js/api.js)"]
+    subgraph DualEngine ["前端双模驱动 (frontend/index.html + js/storage.js)"]
         LocalFallback["🍃 LocalFallbackEngine (localStorage + IndexedDB)"]
         CloudClient["🟢 RESTful Cloud Client (JWT Auth)"]
     end
@@ -71,14 +71,11 @@ frontend/
 │   ├── components.css       # 模态框、按钮组与瑞士排版数据看板
 │   ├── map.css              # 地图容器与点亮图层样式
 └── js/
-    ├── state.js             # 全局响应式状态机与本地缓存驱动
-    ├── api.js               # 智能双模引擎：优先云端，离线时无缝降级为纯本地持久化
     ├── storage.js           # IndexedDB 离线存储库、客户端图片智能压缩与 Outbox 队列引擎
     ├── i18n.js              # 轻量化中英双语国际化字典与动态切换引擎
     ├── replay.js            # 足迹路线自动播放、动态进度条与回放控制器
     ├── dialog.js            # 优雅玻璃拟态确认框与输入弹窗 (AppDialog)
     ├── icons.js             # 100% 纯本地高级矢量 SVG 图标引擎 (AppIcons)
-    ├── quick-catch.js       # 3秒极速闪录：EXIF GPS 解析与逆地理智能地名推断
     ├── food-wheel.js        # “今天吃什么”美食决策轮盘
     ├── globe-conquest.js    # 3D WebGL 点亮地球：中国地级市细密浮雕 + 全球太空视角
     ├── passport.js          # 虚拟通关护照本与城市三字码复古海关入境印章墙

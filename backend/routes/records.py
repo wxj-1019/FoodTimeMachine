@@ -1,6 +1,8 @@
 """
 足迹 - 记录 API 蓝图
 """
+import copy
+import os
 import re
 import uuid
 import json
@@ -15,6 +17,17 @@ from backend.helpers import (
 )
 
 records_bp = Blueprint('records', __name__)
+
+DEFAULT_MAX_IMPORT_RECORDS = 1000
+
+
+def _max_import_records() -> int:
+    """单次导入条数上限；非数字或非正数回退到默认 1000。"""
+    try:
+        value = int(os.environ.get('MAX_IMPORT_RECORDS', str(DEFAULT_MAX_IMPORT_RECORDS)))
+    except (TypeError, ValueError):
+        return DEFAULT_MAX_IMPORT_RECORDS
+    return value if value > 0 else DEFAULT_MAX_IMPORT_RECORDS
 
 
 def _record_conflict_response(result):
@@ -41,6 +54,26 @@ def _business_payload(record):
         key: value for key, value in record.items()
         if key not in excluded and not key.startswith('_')
     }
+
+
+def _release_record_assets(record, owner_id):
+    """记录写入已经提交之后，释放该旧版本记录不再引用的媒体文件。
+
+    SQLite / PostgreSQL 返回的行不含 owner_id，这里补上当前属主，供注销媒体配额登记使用。
+    """
+    if not isinstance(record, dict):
+        return
+    snapshot = dict(record)
+    snapshot.setdefault('owner_id', owner_id)
+    delete_record_assets(snapshot)
+
+
+def _import_conflict(record_id, result):
+    """批量导入中的单条冲突；跨属主 ID 冲突按存储层约定不携带任何已存储数据。"""
+    conflict = {'id': record_id, 'current_revision': result.get('_current_revision')}
+    if '_current_record' in result:
+        conflict['current_record'] = result['_current_record']
+    return conflict
 
 
 @records_bp.route('/api/records', methods=['GET'])
@@ -142,8 +175,7 @@ def import_records():
     if not isinstance(incoming, list):
         return jsonify({'error': '导入数据必须是记录数组'}), 400
 
-    import os as _os
-    max_import = int(_os.environ.get('MAX_IMPORT_RECORDS', '1000') or 1000)
+    max_import = _max_import_records()
     if len(incoming) > max_import:
         return jsonify({'error': f'单次导入最多 {max_import} 条记录，请分批导入'}), 400
 
@@ -164,28 +196,57 @@ def import_records():
         normalized_ids = [record['id'] for record in normalized]
         if len(normalized_ids) != len(set(normalized_ids)):
             return jsonify({'error': '导入数据包含重复的记录 ID'}), 400
+        # 事务提交前记下全部旧记录：提交后才能安全释放它们（含保留记录）丢弃的图片。
+        old_records = store.list(owner_id=owner_id)
+        old_ids = {record.get('id') for record in old_records}
         try:
-            imported, removed = store.replace_records(normalized, owner_id)
+            imported, _removed = store.replace_records(normalized, owner_id)
         except RecordConflictError as exc:
             return _record_conflict_response(exc.record)
-        # 存储事务已经提交；仅清理本批次真正移除的旧记录资源。
-        for existing in removed:
-            delete_record_assets(existing)
+        # 存储事务已经提交；仍被新数据引用的文件由引用检查保留，冲突时不会走到这里。
+        for existing in old_records:
+            _release_record_assets(existing, owner_id)
+        created = [row for row in imported if row.get('id') not in old_ids]
+        updated = [row for row in imported if row.get('id') in old_ids]
+        skipped, conflicts = [], []
     else:
-        imported = []
+        # 合并导入逐条独立提交：冲突只如实上报，不中断也不回滚整批。
+        created, updated, imported, skipped, conflicts, superseded = [], [], [], [], [], []
         for record in normalized:
-            if store.get(record['id'], owner_id):
-                result = store.update(record['id'], record, owner_id)
-            else:
+            existing = store.get(record['id'], owner_id)
+            result = store.update(record['id'], record, owner_id) if existing else None
+            updated_in_place = result is not None
+            if result is None:
+                # 记录不存在，或在读取与更新之间被并发删除：按新记录创建。
                 result = store.create(record, owner_id)
-            if result and result.get('_conflict'):
-                return _record_conflict_response(result)
-            imported.append(record)
+
+            if result.get('_conflict'):
+                conflicts.append(_import_conflict(record['id'], result))
+                continue
+            if result.get('_already_exists'):
+                # 并发请求抢先写入了同一 ID：跳过且不覆盖，回显当前实际存储的行。
+                skipped.append({'id': record['id'], 'reason': 'already_exists'})
+                imported.append(result['_current_record'])
+                continue
+
+            if updated_in_place:
+                updated.append(result)
+                superseded.append(existing)
+            else:
+                created.append(result)
+            imported.append(result)
+        # 整批写入完成后才清理旧版本图片：同批靠后的新记录可能接管这些文件。
+        for existing in superseded:
+            _release_record_assets(existing, owner_id)
 
     return jsonify({
         'message': '导入成功',
-        'count': len(imported),
-        'records': imported
+        'count': len(created) + len(updated),
+        'records': imported,
+        'created': len(created),
+        'updated': len(updated),
+        'skipped': skipped,
+        'conflicts': conflicts
     })
 
 
@@ -195,11 +256,11 @@ def delete_records():
     """清空当前用户的全部记录。"""
     store = get_record_store()
     owner_id = g.current_user['user_id']
-    records = store.list(owner_id=owner_id)
-    for record in records:
-        delete_record_assets(record)
-        store.delete(record.get('id'), owner_id)
-    return jsonify({'message': '清空成功', 'count': len(records)})
+    # 单个原子事务删除全部记录；提交后再释放这些记录独占的媒体文件。
+    _, removed = store.replace_records([], owner_id)
+    for record in removed:
+        _release_record_assets(record, owner_id)
+    return jsonify({'message': '清空成功', 'count': len(removed)})
 
 
 @records_bp.route('/api/records/<record_id>', methods=['PUT'])
@@ -220,6 +281,9 @@ def update_record(record_id):
 
     if not record:
         return jsonify({'error': '记录不存在'}), 404
+
+    # 合并前留存旧版本：更新提交后用它释放不再被引用的图片。
+    previous_record = copy.deepcopy(record)
 
     # 更新字段；路径 ID 永远覆盖请求体中的 ID。
     record['id'] = record_id
@@ -244,6 +308,8 @@ def update_record(record_id):
     if result.get('_conflict'):
         return _record_conflict_response(result)
 
+    _release_record_assets(previous_record, owner_id)
+
     return jsonify(result)
 
 
@@ -253,13 +319,12 @@ def delete_record(record_id):
     """删除记录"""
     store = get_record_store()
     owner_id = g.current_user['user_id']
-    record = store.get(record_id, owner_id)
-    
-    if not record:
+
+    # 先提交记录删除；删除失败时文件原样保留，成功后才释放独占的媒体文件。
+    deleted_record = store.delete(record_id, owner_id)
+    if deleted_record is None:
         return jsonify({'error': '记录不存在'}), 404
-    
-    delete_record_assets(record)
-    
-    store.delete(record_id, owner_id)
-    
+
+    _release_record_assets(deleted_record, owner_id)
+
     return jsonify({'message': '删除成功'})

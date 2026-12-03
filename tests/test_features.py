@@ -175,6 +175,33 @@ class TestFeaturesUserIsolation:
         assert json.loads(resp_alice.data)['data'][0]['content'] == 'Alice 的私密日记'
 
 
+class TestFeaturesPayloadLimit:
+    """序列化后的特性数据超过 MAX_FEATURE_BYTES 时返回 413。"""
+
+    def test_oversized_feature_is_rejected_in_json(self, client, auth_header, monkeypatch):
+        monkeypatch.setenv('MAX_FEATURE_BYTES', '64')
+        oversized = {'data': [{'title': 'x' * 200}]}
+        for method in (client.put, client.post):
+            resp = method(
+                '/api/features/travel_plans',
+                headers=auth_header,
+                data=json.dumps(oversized),
+                content_type='application/json',
+            )
+            assert resp.status_code == 413, resp.data
+            assert 'error' in json.loads(resp.data)
+
+        # 未超限的数据仍可保存，且没有写入被拒绝的超大内容。
+        ok = client.put(
+            '/api/features/travel_plans',
+            headers=auth_header,
+            data=json.dumps({'data': []}),
+            content_type='application/json',
+        )
+        assert ok.status_code == 200
+        assert json.loads(client.get('/api/features/travel_plans', headers=auth_header).data)['data'] == []
+
+
 class TestAIStoryAPI:
     """验证 AI 故事生成端点（模板降级与 LLM 流程）"""
 

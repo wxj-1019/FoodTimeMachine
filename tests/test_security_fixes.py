@@ -55,6 +55,117 @@ def test_record_delete_removes_files_inside_uploads(client, auth_header, tmp_pat
     assert not cached_derivative.exists()
 
 
+# ── 媒体引用判定 / 配额登记注销：JSON 与 SQLite 存储层契约一致 ──
+
+@pytest.fixture(params=['json', 'sqlite'])
+def media_store(request, tmp_path):
+    if request.param == 'json':
+        store = JsonRecordStore(str(tmp_path / 'records.json'))
+    else:
+        store = SQLiteRecordStore(str(tmp_path / 'records.db'))
+    yield store
+    close = getattr(store, 'close', None)
+    if close:
+        close()
+
+
+def _seed_media_references(store):
+    store.create({'id': 'media-exact-01', 'mode': 'food', 'title': 'exact',
+                  'images': ['/uploads/shared.png']}, 'owner-a')
+    store.create({'id': 'media-legacy-01', 'mode': 'food', 'title': 'legacy',
+                  'images': ['/uploads/legacy.png?token=abc&size=2']}, 'owner-b')
+    store.create({'id': 'media-meta-0001', 'mode': 'food', 'title': 'metadata', 'images': [],
+                  'metadata': {'images': [
+                      {'filename': 'meta-local.png', 'storage_provider': 'local'},
+                      {'storage_key': 'meta-key.jpg'},
+                      {'filename': 'meta-cloud.png', 'storage_provider': 'aliyun'},
+                      {'filename': 'meta-null.png', 'storage_provider': None},
+                  ]}}, 'owner-a')
+    store.create({'id': 'media-prefix-01', 'mode': 'food', 'title': 'prefix only',
+                  'images': ['/uploads/notexact.png', '/uploads/exact.png.backup']}, 'owner-a')
+    # 退化数据：非字符串元素、非对象 / 非 数组的 metadata.images 都不能让引用查询出错。
+    store.create({'id': 'media-degenerat', 'mode': 'food', 'title': 'degenerate',
+                  'images': [5, None, {'x': 1}], 'metadata': {'images': 'plain-string'}}, 'owner-a')
+    store.create({'id': 'media-degener-02', 'mode': 'food', 'title': 'degenerate entries',
+                  'metadata': {'images': ['plain-string', 7, None, ['x'], {'filename': 'loose.png'}]}},
+                 'owner-a')
+    store.create({'id': 'media-dict-shape', 'mode': 'food', 'title': 'dict shaped',
+                  'metadata': {'images': {'nested': {'filename': 'dict-shaped.png'}}}}, 'owner-a')
+    store.create({'id': 'media-other-001', 'mode': 'food', 'title': 'other owner',
+                  'images': ['/uploads/other-owner.png']}, 'owner-z')
+
+
+def test_media_is_referenced_matches_images_rules_and_local_metadata(media_store):
+    _seed_media_references(media_store)
+
+    # images：精确元素、旧版 ?query 后缀、任意属主；前缀/扩展名相近不算引用。
+    for referenced in ('shared.png', 'legacy.png', 'notexact.png', 'exact.png.backup', 'other-owner.png'):
+        assert media_store.media_is_referenced(referenced) is True, referenced
+    # metadata.images：本地条目的 filename / storage_key；云端 provider 的条目不算本地引用。
+    for referenced in ('meta-local.png', 'meta-key.jpg', 'meta-null.png', 'loose.png'):
+        assert media_store.media_is_referenced(referenced) is True, referenced
+    for unreferenced in ('meta-cloud.png', 'exact.png', 'missing.png', 'dict-shaped.png'):
+        assert media_store.media_is_referenced(unreferenced) is False, unreferenced
+    # 不是合法文件名的输入永远视为“无引用”。
+    for invalid in ('shared.png?token=abc', 'shared.png/', '..', '', None, 7):
+        assert media_store.media_is_referenced(invalid) is False, invalid
+
+    # 引用判定不依赖 media_assets 登记（迁移来的行没有登记）。
+    assert media_store.count_media_assets('owner-a') == 0
+    media_store.create({'id': 'media-unregistrd', 'mode': 'food', 'title': 'unregistered',
+                        'images': ['/uploads/unregistered.png']}, 'owner-a')
+    assert media_store.media_is_referenced('unregistered.png') is True
+    assert media_store.count_media_assets('owner-a') == 0
+
+    # 删除最后一条引用后不再被引用；删除其中一条共享引用时仍然被引用。
+    media_store.create({'id': 'media-shared-002', 'mode': 'food', 'title': 'second referrer',
+                        'images': ['/uploads/shared.png']}, 'owner-c')
+    media_store.delete('media-exact-01', 'owner-a')
+    assert media_store.media_is_referenced('shared.png') is True
+    media_store.delete('media-shared-002', 'owner-c')
+    assert media_store.media_is_referenced('shared.png') is False
+
+
+def test_media_access_requires_exact_unregistered_reference(media_store):
+    """metadata/images 中的相近文件名不能匹配另一个用户的未登记文件。"""
+    owner = media_store.create_user('access-owner', 'access_owner', 'hash')
+    other = media_store.create_user('access-other', 'access_other', 'hash')
+    media_store.create({
+        'id': 'access-owner-rec', 'mode': 'food', 'title': '相似文件名',
+        'images': ['/uploads/secret.png.bak'],
+        'metadata': {'images': [{'filename': 'secret.png.backup'}]},
+    }, owner['id'])
+    media_store.create({
+        'id': 'access-other-rec', 'mode': 'food', 'title': '真实引用',
+        'metadata': {'images': [{'filename': 'secret.png'}]},
+    }, other['id'])
+
+    assert media_store.check_media_access('secret.png', owner['id']) is False
+    assert media_store.check_media_access('secret.png', other['id']) is True
+
+
+def test_unregister_media_asset_only_frees_slot_of_matching_owner(media_store):
+    media_store.register_media_asset('quota.png', 'owner-a')
+    media_store.register_media_asset('shared-slot.png', 'owner-b')
+
+    # 属主不匹配 / 缺失时不删除登记，配额名额保持占用。
+    media_store.unregister_media_asset('quota.png', 'owner-b')
+    media_store.unregister_media_asset('quota.png', None)
+    media_store.unregister_media_asset('quota.png', '')
+    assert media_store.count_media_assets('owner-a') == 1
+    assert media_store.check_media_access('quota.png', 'owner-a') is True
+
+    # 属主匹配时注销；重复调用与从未登记的文件名都是安全的空操作。
+    media_store.unregister_media_asset('quota.png', 'owner-a')
+    media_store.unregister_media_asset('quota.png', 'owner-a')
+    media_store.unregister_media_asset('never-registered.png', 'owner-a')
+    media_store.unregister_media_asset(None, 'owner-a')
+    assert media_store.count_media_assets('owner-a') == 0
+    # 其他属主的登记不受影响。
+    assert media_store.count_media_assets('owner-b') == 1
+    assert media_store.check_media_access('shared-slot.png', 'owner-b') is True
+
+
 def test_image_list_filters_dangerous_values(client, auth_header):
     record = _create_record(client, auth_header, images=[
         '/uploads/ok.png',
@@ -274,16 +385,18 @@ def test_replace_import_owner_conflict_rolls_back_earlier_writes_and_media(clien
     assert os.path.exists(old_asset)
 
 
-def test_replace_import_cleans_only_removed_assets_after_commit(client, auth_header, monkeypatch):
+def test_replace_import_releases_unreferenced_assets_after_commit(client, auth_header, monkeypatch):
+    """清理覆盖全部旧记录（含保留记录丢弃的图片），且每一条都在存储事务提交之后执行。"""
     from backend.routes import records as records_route
 
     _create_record(client, auth_header, id='retained_asset_record', title='保留记录',
-                   images=['/uploads/retained-asset.png'])
+                   images=['/uploads/retained-asset.png', '/uploads/dropped-asset.png'])
     _create_record(client, auth_header, id='removed_asset_record', title='删除记录',
                    images=['/uploads/removed-asset.png'])
     retained_asset = os.path.join(helpers.UPLOAD_FOLDER, 'retained-asset.png')
+    dropped_asset = os.path.join(helpers.UPLOAD_FOLDER, 'dropped-asset.png')
     removed_asset = os.path.join(helpers.UPLOAD_FOLDER, 'removed-asset.png')
-    for path in (retained_asset, removed_asset):
+    for path in (retained_asset, dropped_asset, removed_asset):
         with open(path, 'wb') as file:
             file.write(b'asset')
 
@@ -293,19 +406,30 @@ def test_replace_import_cleans_only_removed_assets_after_commit(client, auth_hea
     original_cleanup = records_route.delete_record_assets
 
     def check_commit_then_cleanup(record):
-        cleanup_committed.append((record['id'], store.get(record['id'], owner_id) is None))
+        # 提交先于清理：被移除的记录已经不存在，保留记录已经是导入后的新版本。
+        current = store.get(record['id'], owner_id)
+        cleanup_committed.append((
+            record['id'],
+            current is None or current['title'] == '更新保留记录',
+        ))
         original_cleanup(record)
 
     monkeypatch.setattr(records_route, 'delete_record_assets', check_commit_then_cleanup)
     resp = client.post('/api/records/import', json={
-        'records': [{'id': 'retained_asset_record', 'mode': 'travel', 'title': '更新保留记录'}],
+        'records': [{
+            'id': 'retained_asset_record', 'mode': 'travel', 'title': '更新保留记录',
+            'images': ['/uploads/retained-asset.png'],
+        }],
         'replace': True,
     }, headers=auth_header)
 
     assert resp.status_code == 200, resp.data
     assert resp.get_json()['records'][0]['revision'] == 2
-    assert cleanup_committed == [('removed_asset_record', True)]
+    assert sorted(cleanup_committed) == [
+        ('removed_asset_record', True), ('retained_asset_record', True),
+    ]
     assert os.path.exists(retained_asset)
+    assert not os.path.exists(dropped_asset)
     assert not os.path.exists(removed_asset)
 
 

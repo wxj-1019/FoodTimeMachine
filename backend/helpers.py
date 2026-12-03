@@ -4,6 +4,7 @@
 """
 
 import atexit
+import logging
 import os
 import re
 import tempfile
@@ -22,6 +23,8 @@ from werkzeug.utils import secure_filename
 from backend.exif_extractor import extract_gps_from_image, get_image_info, extract_datetime_from_image
 from backend.database import (create_storage, create_record_store, get_storage_config, load_runtime_config,
                                save_runtime_config, remove_runtime_config_keys)
+
+logger = logging.getLogger(__name__)
 
 # HEIC / HEIF 动态解码支持（如运行环境中已安装 pillow-heif 则自动注册）
 try:
@@ -90,6 +93,17 @@ def _env_int(name: str, default: int) -> int:
         return int(os.environ.get(name, str(default)))
     except (TypeError, ValueError):
         return default
+
+
+# 解码前的像素上限：Image.open 只读文件头，尺寸超限时在解码/旋转前直接拒绝。
+IMAGE_MAX_PIXELS = _env_int('IMAGE_MAX_PIXELS', 80_000_000)
+Image.MAX_IMAGE_PIXELS = IMAGE_MAX_PIXELS
+
+# 限制同时生成缩略图的数量，避免多张大图并发解码耗尽内存。
+THUMBNAIL_MAX_CONCURRENCY = max(1, _env_int('THUMBNAIL_MAX_CONCURRENCY', 2))
+_THUMBNAIL_SEMAPHORE = threading.BoundedSemaphore(THUMBNAIL_MAX_CONCURRENCY)
+THUMBNAIL_CACHE_MAX_FILES = _env_int('THUMBNAIL_CACHE_MAX_FILES', 2000)
+_THUMBNAIL_CACHE_LOCK = threading.Lock()
 
 
 def check_upload_allowed(owner_id, incoming: int = 1):
@@ -385,11 +399,50 @@ def _thumbnail_cache_path(filename):
     return cache_path
 
 
+def _prune_thumbnail_cache(cache_dir=None):
+    """按修改时间从旧到新裁剪缓存，仅保留最新的 THUMBNAIL_CACHE_MAX_FILES 个。
+
+    缓存目录始终从当前 helpers.UPLOAD_FOLDER 推导，不缓存导入时的路径；
+    扫描/删除失败（OSError）一律吞掉，绝不影响刚写入的缩略图。
+    """
+    if cache_dir is None:
+        upload_root = os.path.realpath(UPLOAD_FOLDER)
+        cache_dir = os.path.realpath(os.path.join(upload_root, THUMBNAIL_DIRNAME))
+    max_files = max(
+        0,
+        _env_int('THUMBNAIL_CACHE_MAX_FILES', THUMBNAIL_CACHE_MAX_FILES),
+    )
+    with _THUMBNAIL_CACHE_LOCK:
+        try:
+            entries = []
+            with os.scandir(cache_dir) as iterator:
+                for entry in iterator:
+                    if not entry.name.endswith('.webp'):
+                        continue
+                    try:
+                        if entry.is_file():
+                            entries.append((entry.stat().st_mtime_ns, entry.path))
+                    except OSError:
+                        continue
+            overflow = len(entries) - max_files
+            if overflow <= 0:
+                return
+            entries.sort(key=lambda item: (item[0], item[1]))
+            for _, path in entries[:overflow]:
+                try:
+                    os.remove(path)
+                except OSError:
+                    pass
+        except OSError:
+            pass
+
+
 def get_or_create_thumbnail(filename):
     """为已有本地原图生成最大边 640px 的 WebP，复用未过期的原子缓存。
 
     缓存仅以原始完整文件名命名；原图修改时间比缓存新时重新生成。
     不安全或不存在的原图返回 None，解码及写入错误由调用方显式处理。
+    像素上限、EXIF 方向、并发生成上限与缓存容量见模块常量。
     """
     source_path = _safe_local_upload_path(filename)
     cache_path = _thumbnail_cache_path(filename)
@@ -404,30 +457,66 @@ def get_or_create_thumbnail(filename):
         # 原图或缓存可能在并发删除/替换；后续打开与原子写入会给出明确结果。
         pass
 
-    cache_dir = os.path.dirname(cache_path)
-    os.makedirs(cache_dir, exist_ok=True)
-    temp_path = None
+    # 新鲜缓存快速路径之后才占用并发额度，缓存命中不会互相阻塞。
+    if not _THUMBNAIL_SEMAPHORE.acquire(timeout=30):
+        raise OSError('thumbnail generation busy')
     try:
-        with Image.open(source_path) as original:
-            image = ImageOps.exif_transpose(original)
-            if max(image.size) > THUMBNAIL_MAX_EDGE:
-                image.thumbnail((THUMBNAIL_MAX_EDGE, THUMBNAIL_MAX_EDGE), Image.Resampling.LANCZOS)
-            if image.mode not in ('RGB', 'RGBA'):
-                has_alpha = 'A' in image.mode or 'transparency' in image.info
-                image = image.convert('RGBA' if has_alpha else 'RGB')
+        # 等待额度期间其他请求可能已经生成同一缓存。
+        try:
+            source_mtime_ns = os.stat(source_path).st_mtime_ns
+            if os.path.isfile(cache_path) and os.stat(cache_path).st_mtime_ns >= source_mtime_ns:
+                return cache_path
+        except OSError:
+            pass
 
-            fd, temp_path = tempfile.mkstemp(prefix='.thumb-', suffix='.tmp', dir=cache_dir)
-            with os.fdopen(fd, 'wb') as output:
-                image.save(output, format='WEBP', quality=82, method=4)
-        os.replace(temp_path, cache_path)
+        cache_dir = os.path.dirname(cache_path)
+        os.makedirs(cache_dir, exist_ok=True)
         temp_path = None
-    finally:
-        if temp_path and os.path.exists(temp_path):
+        try:
             try:
-                os.remove(temp_path)
-            except OSError:
-                pass
-    return cache_path
+                original = Image.open(source_path)
+            except Image.DecompressionBombError as exc:
+                # 路由统一把 OSError/ValueError 映射为 422，而不是泄漏 Pillow 异常。
+                raise ValueError(f'图片像素数超过安全上限: {exc}') from exc
+            with original:
+                width, height = original.size
+                if width and height and width * height > IMAGE_MAX_PIXELS:
+                    raise ValueError(
+                        f'图片分辨率超过安全上限 {IMAGE_MAX_PIXELS} 像素 '
+                        f'({width}x{height}={width * height})'
+                    )
+
+                # 仅 EXIF 声明了非 1 的方向时才旋转；方向 1/缺失直接使用原图。
+                try:
+                    orientation = original.getexif().get(274, 1)
+                except (AttributeError, OSError, ValueError):
+                    orientation = 1
+                if orientation in (None, 1):
+                    image = original
+                else:
+                    image = ImageOps.exif_transpose(original)
+
+                if max(image.size) > THUMBNAIL_MAX_EDGE:
+                    image.thumbnail((THUMBNAIL_MAX_EDGE, THUMBNAIL_MAX_EDGE), Image.Resampling.LANCZOS)
+                if image.mode not in ('RGB', 'RGBA'):
+                    has_alpha = 'A' in image.mode or 'transparency' in image.info
+                    image = image.convert('RGBA' if has_alpha else 'RGB')
+
+                fd, temp_path = tempfile.mkstemp(prefix='.thumb-', suffix='.tmp', dir=cache_dir)
+                with os.fdopen(fd, 'wb') as output:
+                    image.save(output, format='WEBP', quality=82, method=4)
+            os.replace(temp_path, cache_path)
+            temp_path = None
+            _prune_thumbnail_cache(cache_dir)
+        finally:
+            if temp_path and os.path.exists(temp_path):
+                try:
+                    os.remove(temp_path)
+                except OSError:
+                    pass
+        return cache_path
+    finally:
+        _THUMBNAIL_SEMAPHORE.release()
 
 
 def _delete_cached_thumbnail(filename):
@@ -439,31 +528,96 @@ def _delete_cached_thumbnail(filename):
             pass
 
 
-def delete_record_assets(record):
-    """删除记录关联的本地或云端图片资源；只允许删除上传目录内的文件。"""
-    for image_url in record.get('images', []):
-        if not isinstance(image_url, str):
-            continue
-        filepath = _safe_upload_path(image_url)
-        if filepath:
-            if os.path.isfile(filepath):
-                try:
-                    os.remove(filepath)
-                except OSError:
-                    pass
-            _delete_cached_thumbnail(os.path.basename(filepath))
+def _record_media_entries(record):
+    """拆出记录使用的本地上传文件名（去重）与 metadata.images 条目；越界或可疑名称一律忽略。"""
+    local_filenames = []
+    images = record.get('images')
+    if isinstance(images, list):
+        for image_url in images:
+            filepath = _safe_upload_path(image_url) if isinstance(image_url, str) else None
+            if filepath:
+                filename = os.path.basename(filepath)
+                if filename not in local_filenames:
+                    local_filenames.append(filename)
 
-    for image_meta in record.get('metadata', {}).get('images', []):
+    metadata = record.get('metadata')
+    meta_images = metadata.get('images') if isinstance(metadata, dict) else None
+    meta_images = [entry for entry in meta_images if isinstance(entry, dict)] if isinstance(meta_images, list) else []
+    for image_meta in meta_images:
+        # 未注明 provider 的条目视为本地文件，与存储层的引用判定保持一致。
+        if (image_meta.get('storage_provider') or 'local') != 'local':
+            continue
+        for key in ('filename', 'storage_key'):
+            candidate = image_meta.get(key)
+            if isinstance(candidate, str) and _safe_local_upload_path(candidate) and candidate not in local_filenames:
+                local_filenames.append(candidate)
+    return local_filenames, meta_images
+
+
+def _cleanup_step(action, *args):
+    """执行提交后的资源清理步骤：失败只记录日志，绝不让已经提交的请求失败。"""
+    name = getattr(action, '__name__', action)
+    try:
+        return action(*args)
+    except OSError as exc:
+        logger.warning('媒体资源清理失败（%s）: %s', name, exc)
+    except Exception:
+        logger.exception('媒体资源清理失败（%s），已跳过', name)
+
+
+def delete_record_assets(record):
+    """释放记录独占的媒体资源；只允许删除上传目录内的文件。
+
+    本地上传文件先经存储层确认不再被任何记录（任意属主）引用才会删除，仍被引用的
+    文件连同缩略图缓存原样保留；文件删除后再注销属主匹配的媒体登记。云端对象沿用
+    原有删除逻辑。该函数只在记录写入提交之后调用，自身失败不会让请求失败。
+    """
+    if not isinstance(record, dict):
+        return
+    owner_id = record.get('owner_id')
+    local_filenames, meta_images = _record_media_entries(record)
+    store = get_record_store()
+    is_referenced = getattr(store, 'media_is_referenced', None)
+    unregister = getattr(store, 'unregister_media_asset', None)
+
+    if local_filenames and not callable(is_referenced):
+        # 存储层无法确认引用关系：宁可不删，也不盲目删除可能仍被引用的文件。
+        logger.warning('当前存储不支持媒体引用检查，保留记录 %s 的本地上传文件', record.get('id'))
+        local_filenames = []
+    for filename in local_filenames:
+        # 仍被任意记录引用的文件不能删除；引用查询失败时同样保留。
+        if _cleanup_step(is_referenced, filename) is not False:
+            continue
+        filepath = _safe_local_upload_path(filename)
+        if filepath and os.path.isfile(filepath):
+            _cleanup_step(os.remove, filepath)
+        _delete_cached_thumbnail(filename)
+        if callable(unregister) and owner_id:
+            _cleanup_step(unregister, filename, owner_id)
+
+    cloud_is_referenced = getattr(store, 'cloud_object_is_referenced', None)
+    for image_meta in meta_images:
         storage_key = image_meta.get('storage_key') or image_meta.get('filename')
         storage_provider = image_meta.get('storage_provider', 'local')
         if not storage_key or storage_provider == 'local':
+            continue
+        if not callable(cloud_is_referenced):
+            # 无法确认云对象是否仍被引用：宁可不删，也不破坏其他记录仍在使用的图片。
+            logger.warning('当前存储不支持云对象引用检查，保留记录 %s 的云对象 %s',
+                           record.get('id'), storage_key)
+            continue
+        # 仍被任意记录引用、或引用查询失败时，一律保留。
+        if _cleanup_step(cloud_is_referenced, storage_provider, storage_key) is not False:
             continue
         try:
             if create_storage:
                 create_storage(storage_provider).delete(storage_key)
         except Exception:
-            # 记录删除不应因远端文件已不存在而失败。
-            pass
+            # 删除失败时保留登记，方便下次重试；不影响已经提交的记录操作。
+            logger.warning('云对象删除失败（保留登记）: %s', storage_key)
+            continue
+        if callable(unregister) and owner_id:
+            _cleanup_step(unregister, storage_key, owner_id)
 
 
 SAFE_RECORD_ID = re.compile(r'^[A-Za-z0-9_-]{8,64}$')
@@ -511,7 +665,7 @@ def normalize_record_payload(data, record_id=None):
     tags = data.get('tags', [])
     tags = [tag.strip()[:40] for tag in tags if isinstance(tag, str) and tag.strip()][:20] if isinstance(tags, list) else []
 
-    return {
+    record = {
         'id': safe_id,
         'mode': text(data.get('mode'), 'travel', 20) or 'travel',
         'is_couple': is_couple,
@@ -529,6 +683,11 @@ def normalize_record_payload(data, record_id=None):
         'createdAt': text(data.get('createdAt'), '', 40) or now,
         'updatedAt': text(data.get('updatedAt'), '', 40) or None
     }
+    # 只有合法的版本号才下传给存储层做乐观锁校验；缺失或非法时保持旧客户端的 LWW 语义。
+    revision = data.get('revision')
+    if type(revision) is int and revision >= 1:
+        record['revision'] = revision
+    return record
 
 
 # ────────────────── 配置脱敏 ──────────────────

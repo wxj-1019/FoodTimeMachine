@@ -2,12 +2,23 @@
 足迹 - 认证 API 蓝图
 """
 import uuid
+from datetime import datetime, timedelta
+
 from flask import Blueprint, request, jsonify, g
 
 from backend.helpers import get_record_store
 from backend.auth import hash_password, check_password, generate_token, generate_media_token, login_required
 
 auth_bp = Blueprint('auth', __name__)
+
+# 连续登录失败达到该次数后锁定账号，锁定期间统一返回与密码错误相同的 401 响应。
+MAX_LOGIN_FAILURES = 5
+LOGIN_LOCK_MINUTES = 15
+
+
+def _now():
+    """当前时间（测试可替换以推进锁定窗口）。"""
+    return datetime.now()
 
 
 @auth_bp.route('/api/auth/register', methods=['POST'])
@@ -65,10 +76,29 @@ def login():
     
     store = get_record_store()
     user = store.get_user_by_username(username)
-    
+    now = _now()
+
+    if user:
+        locked_until = user.get('locked_until')
+        if locked_until:
+            if str(locked_until) > now.isoformat():
+                # 锁定期间不区分“密码错误”和“账号锁定”，避免枚举账号状态。
+                return jsonify({'error': '用户名或密码错误'}), 401
+            # 锁定已过期：先清零再按正常流程校验。
+            store.reset_login_failures(user['id'])
+            user['failed_login_attempts'] = 0
+            user['locked_until'] = None
+
     if not user or not check_password(password, user['password_hash']):
+        if user:
+            store.record_login_failure(
+                user['id'],
+                MAX_LOGIN_FAILURES,
+                (now + timedelta(minutes=LOGIN_LOCK_MINUTES)).isoformat(),
+            )
         return jsonify({'error': '用户名或密码错误'}), 401
-    
+
+    store.reset_login_failures(user['id'])
     token = generate_token(user['id'], username, user.get('token_version', 0))
     return jsonify({
         'token': token,

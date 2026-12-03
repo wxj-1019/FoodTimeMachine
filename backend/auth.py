@@ -8,7 +8,6 @@ import json
 import base64
 import hashlib
 import hmac
-import secrets
 import functools
 from datetime import datetime, timedelta, timezone
 
@@ -30,27 +29,21 @@ def _get_secret_key() -> str:
     target_dir = data_dir if os.path.exists(data_dir) else base_dir
     secret_file = os.path.join(target_dir, '.jwt_secret')
 
-    if os.path.exists(secret_file):
-        try:
-            with open(secret_file, 'r', encoding='utf-8') as f:
-                saved = f.read().strip()
-                if saved:
-                    return saved
-        except OSError:
-            pass
-
-    fallback = secrets.token_hex(32)
     try:
-        with open(secret_file, 'w', encoding='utf-8') as f:
-            f.write(fallback)
+        with open(secret_file, 'r', encoding='utf-8') as f:
+            existing = f.read().strip()
     except OSError:
-        pass
+        existing = ''
 
-    print(
-        "[WARNING] JWT_SECRET_KEY 环境变量未设置，已自动生成持久化密钥。"
-        "生产环境建议通过环境变量显式配置固定的 JWT_SECRET_KEY。"
-    )
-    return fallback
+    from backend.secret_store import load_or_create_secret
+
+    key = load_or_create_secret(secret_file)
+    if not existing:
+        print(
+            "[WARNING] JWT_SECRET_KEY 环境变量未设置，已自动生成持久化密钥。"
+            "生产环境建议通过环境变量显式配置固定的 JWT_SECRET_KEY。"
+        )
+    return key
 
 
 SECRET_KEY: str = _get_secret_key()

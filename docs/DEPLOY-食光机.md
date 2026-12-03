@@ -48,10 +48,12 @@ cp .env.example .env
 | `STORAGE_PROVIDER` | 图片存储（个人用 `local` 即可） | `local` |
 | `AMAP_KEY` | 高德 Web 服务 Key（见上节） | `xxxxxxxx` |
 | `ADMIN_USERNAMES` | 管理员用户名（逗号分隔，可提权任意账号） | `yourname` |
+| `RATELIMIT_STORAGE_URI` | 限流存储；Compose 默认注入 `redis://redis:6379/0`，直接运行可留空用 `memory://` | `redis://redis:6379/0` |
 
 **注册开关**：`.env` 中 `ALLOW_REGISTRATION=false` 可关闭注册。
 建议流程：先开放注册创建自己的账号（**首个注册用户自动成为管理员**），
-再关闭注册防止陌生人注册。
+再关闭注册防止陌生人注册。当 `FLASK_ENV=production` 且注册仍开启时，应用启动日志会输出
+安全警告，提醒建号完成后关闭注册；默认值保持不变，不会自动关闭。
 
 ---
 
@@ -68,6 +70,15 @@ curl http://localhost/api/health
 ```
 
 SQLite 数据持久化在 `./data`，图片持久化在 `./backend/uploads`，升级时保留这两个目录。
+
+**限流与 Redis**：默认 `docker-compose.yml` 会同时启动 `redis:7-alpine` 服务，
+应用通过 `RATELIMIT_STORAGE_URI=redis://redis:6379/0` 使用它，并等待 Redis 健康后再启动。
+Redis 仅保存限流计数（`--save "" --appendonly no`，不落盘），容器重启后计数清零，不影响业务数据；
+`requirements.txt` 已包含 `redis` 客户端。
+
+直接运行 Python 或使用其他编排且未配置 `RATELIMIT_STORAGE_URI` 时保持 `memory://`；
+配置了但 Redis 不可用/无法连接时，应用会记录警告并自动回退到 `memory://`，不会启动失败。
+注意 `memory://` 的计数只在单进程内准确，多 worker / 多实例部署应配置可用的 Redis。
 
 ### PostgreSQL（生产/多用户）
 
@@ -142,23 +153,65 @@ SQLite → PostgreSQL 是两种数据库之间的数据搬迁，**不包含在�
 
 1. 在源站使用管理员账号下载 ZIP，并妥善保管；其中包含个人数据及可复用的分享密码哈希。
 2. 准备独立的目标数据库和空的本地上传目录。PostgreSQL 应使用单独的临时数据库，不能直接指向正式库；SQLite 应使用新的 `DB_NAME` 路径。目标需启动为独立实例并注册目标管理员账号。
-3. 恢复前确认目标的记录、费用、特性和分享为空，然后调用：
+3. **先做 dry-run 预演**，确认不会写入任何记录、费用、特性、分享或媒体：
+   ```bash
+   curl -H "Authorization: Bearer 目标管理员Token" \
+     -F "file=@/完整路径/footprint_backup.zip" \
+     "http://隔离目标地址/api/admin/restore/full?dry_run=1"
+   ```
+   核对响应中的 `records` / `features` / `expenses` / `share_links` / `media` 各组 `would_*` 计数与 `conflicts`；`details.media` 会列出具体会覆盖、补齐或保留的文件名。
+4. 确认预演结果符合预期后执行真实恢复（去掉 `dry_run`）：
    ```bash
    curl -H "Authorization: Bearer 目标管理员Token" \
      -F "file=@/完整路径/footprint_backup.zip" \
      http://隔离目标地址/api/admin/restore/full
    ```
-4. 新备份会先在内存中完成全 ZIP CRC、JSON 类型/数量和 manifest 数量检查，再检查所有应收录媒体的存在性、字节数与 SHA-256。任何预检失败均返回 `400`，不会写入目标业务数据或媒体。旧备份没有 manifest/checksum 时仍可恢复，但响应的 `checksum_status=unavailable`，只能在来源可信时接受。
-5. 核对响应中的 `records_restored`、`features_restored`、`expenses_restored`、`share_links_restored`、`media_restored`。`missing_media` 或任一 `skipped_*` 非空时 `partial=true`，不能视为完整恢复；`message` 也会提示核对。
-6. 通过目标 API 和业务页面逐项验证记录与费用的 `record_id` 关联、特性内容、分享过滤条件和原分享密码，并读取图片核对字节数/SHA-256。确认无误前保留源库、原上传目录和 ZIP，不切换生产流量。
+5. 新备份会先在内存中完成全 ZIP CRC、JSON 类型/数量和 manifest 数量检查，再检查所有应收录媒体的存在性、字节数与 SHA-256。任何预检失败均返回 `400`，不会写入目标业务数据或媒体。旧备份没有 manifest/checksum 时仍可恢复，但响应的 `checksum_status=unavailable`，只能在来源可信时接受。
+6. 真实恢复会先把媒体写入 `uploads/.restore-*` 暂存目录，数据库全部写完后才按需发布；只有被本次实际恢复/更新的记录引用、或目标缺失的文件才会替换，其余同名文件及缩略图保持原样并计入 `media_skipped_existing`。暂存目录结束后自动清理。
+7. 核对响应中的 `records_restored`、`features_restored`、`expenses_restored`、`share_links_restored`、`media_restored`。`missing_media` 或任一 `skipped_*` 非空时 `partial=true`，不能视为完整恢复；`message` 也会提示核对。若返回 `500`，响应携带 `success=false`、`partial=true`、`stage` 与已真实积累的进度计数/`staged_not_published`，据此判断失败位置并核对目标数据后再重试。
+8. 通过目标 API 和业务页面逐项验证记录与费用的 `record_id` 关联、特性内容、分享过滤条件和原分享密码，并读取图片核对字节数/SHA-256。确认无误前保留源库、原上传目录和 ZIP，不切换生产流量。
 
 **限制与恢复边界：**
 
 - 只打包和恢复记录引用的本地媒体；外部 URL 与标记为云存储的 metadata 不会变成本地文件，云对象需按提供商另行备份。账号、用户密码和运行时密钥也不在该 ZIP 中。
 - `media_count` 是实际收录数，`expected_media_count` 包含源站导出时已缺失的文件；`missing_media` 非空的备份本身不完整，但其余媒体仍会校验。
 - 已存在记录走更新路径，冲突会列入 `skipped_records`；已有费用和分享令牌会跳过，不覆盖，也不会复活已撤销分享。
-- **预检通过不代表恢复整体原子**。后续媒体写入、媒体 ACL 登记、记录/费用/特性/分享写入不是一个跨文件系统与数据库的事务；磁盘满、数据库故障或进程中断可能留下部分结果且不会自动回滚。恢复前仍需独立数据库备份，失败后依据响应/日志检查再重试。
+- **恢复仍非跨数据库与文件系统的原子事务**。媒体暂存与延后发布避免了“数据库失败但已覆盖正式媒体”的常见情况，但数据库写入、媒体发布和 ACL 登记仍不是一个事务；磁盘满、数据库故障或进程中断可能留下部分结果且不会自动回滚。恢复前仍需独立数据库备份，失败后依据响应 `stage`/计数/日志检查再重试。
 - 此 ZIP 不能替代 SQLite 数据目录/上传目录备份，也不能替代 PostgreSQL `pg_dump` 加上传目录备份。
+
+### 媒体孤儿回收（reclaim）
+
+`POST /api/admin/media/reclaim` 会清理**未被任何记录引用**、且超过保护期的本地原图、缩略图缓存与媒体登记行。建议先用 dry-run 核对，再接入 cron：
+
+```bash
+# 1) 预演：只统计，不删除
+curl -X POST -H "Authorization: Bearer 管理员Token" \
+  "http://目标地址/api/admin/media/reclaim?dry_run=1&min_age_days=7"
+
+# 2) 确认 would_delete_count / bytes_reclaimable 合理后执行
+curl -X POST -H "Authorization: Bearer 管理员Token" \
+  -H "Content-Type: application/json" \
+  -d '{"min_age_days":7}' \
+  http://目标地址/api/admin/media/reclaim
+```
+
+- 保护期默认读取环境变量 `MEDIA_ORPHAN_MIN_AGE_DAYS`（默认 `7` 天）；查询参数/JSON 的 `min_age_days` 可覆盖，负值按 `0` 处理。
+- 只有存储层引用检查明确返回 `False` 才会删除，删除前还会立即复查；引用查询异常会保留文件并计入 `errors`。原图已缺失时仍会清理缩略图与登记行。
+- 建议 cron 每天低峰执行一次，并保留 dry-run 的 `would_delete_count` 日志；接口单项失败只报告不中断，不会影响其他媒体。
+- 示例 cron（04:10 执行，日志保留 30 天）：
+  ```cron
+  10 4 * * * curl -fsS -X POST -H "Authorization: Bearer $ADMIN_TOKEN" \
+    -H "Content-Type: application/json" -d '{"min_age_days":7}' \
+    https://food.example.com/api/admin/media/reclaim >> /var/log/footprint-reclaim.log 2>&1
+  ```
+
+### 缩略图资源与并发
+
+本地缩略图按需生成并缓存于 `backend/uploads/.thumbnails/`，可用环境变量约束资源占用：
+
+- `IMAGE_MAX_PIXELS`（默认 `80000000`）：解码前允许的最大像素数，超限请求返回 `422`；
+- `THUMBNAIL_MAX_CONCURRENCY`（默认 `2`）：同时生成缩略图的请求上限，等待超时返回 `422`；
+- `THUMBNAIL_CACHE_MAX_FILES`（默认 `2000`）：缓存 `.webp` 文件数量上限，超出后按修改时间从旧到新清理。
 
 ### 启用 HTTPS
 
@@ -224,3 +277,11 @@ A: GPS 坐标（WGS-84）与高德瓦片（GCJ-02）差异，新版本已内置�
 
 **Q: 忘记管理员是谁**
 A: 首个注册的用户；或在 `.env` 设置 `ADMIN_USERNAMES=某账号` 后重启，该账号即获得管理员权限。
+
+**Q: 分享链接到聊天软件时预览图不显示**
+A: `frontend/index.html` 里的 `og:image` / `twitter:image` 默认是相对路径 `icons/icon-512.svg`。
+部分平台要求绝对地址，部署到正式域名后把这两处改成 `https://你的域名/icons/icon-512.svg` 即可；
+需要指定规范链接时再补 `og:url`。
+
+**Q: 地图区域显示「地图 SDK 未能加载」**
+A: 地图 SDK 现在在首次展开地图时才从 CDN 加载，不再阻塞首屏。服务器无法访问 unpkg / jsDelivr 时只有地图受影响，记录、搜索与保存照常可用。

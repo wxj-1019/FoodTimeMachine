@@ -85,6 +85,30 @@ def test_record_id_must_exist_and_belong_to_owner(client):
     assert json.loads(own.data)['record_id'] == 'rec-owned-by-a'
 
 
+def test_update_expense_record_id_must_exist_and_belong_to_owner(client):
+    headers_a = register_user(client, 'exp_upd_owner_a')
+    headers_b = register_user(client, 'exp_upd_owner_b')
+    _create_record(client, headers_b, 'rec-upd-owned-by-b')
+    expense_id = json.loads(_post_expense(client, headers_a, amount=10).data)['id']
+
+    def _put(record_id):
+        return client.put(
+            f'/api/expenses/{expense_id}',
+            data=json.dumps({'amount': 12, 'record_id': record_id}),
+            content_type='application/json',
+            headers=headers_a,
+        )
+
+    # 他人的记录与不存在的记录都返回 400，而不是数据库外键错误（500）。
+    assert _put('rec-upd-owned-by-b').status_code == 400
+    assert _put('rec-upd-missing').status_code == 400
+
+    _create_record(client, headers_a, 'rec-upd-owned-by-a')
+    updated = _put('rec-upd-owned-by-a')
+    assert updated.status_code == 200, updated.data
+    assert json.loads(updated.data)['record_id'] == 'rec-upd-owned-by-a'
+
+
 def test_expenses_are_isolated_per_user_and_deletable(client):
     headers_a = register_user(client, 'exp_delete_a')
     headers_b = register_user(client, 'exp_delete_b')

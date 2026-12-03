@@ -120,6 +120,84 @@ def test_share_password_protection(client, auth_header):
     assert resp.status_code == 200
 
 
+def test_share_password_lockout(client, auth_header, monkeypatch):
+    """连续 5 次错误后锁定 15 分钟：期间正确密码同样 401，过期后恢复。"""
+    from datetime import datetime, timedelta
+    from backend.helpers import get_record_store
+    from backend.routes import share as share_route
+
+    _create_record(client, auth_header, rating=4)
+    token = json.loads(_create_share(client, auth_header, password='share8888').data)['token']
+    base = datetime(2026, 1, 1, 12, 0, 0)
+    monkeypatch.setattr(share_route, '_now', lambda: base)
+
+    # 空密码只是提示需要密码，不累计失败次数。
+    for _ in range(share_route.MAX_SHARE_PASSWORD_FAILURES + 1):
+        resp = _fetch_share(client, token)
+        assert resp.status_code == 401
+        assert json.loads(resp.data) == {'error': '密码错误', 'need_password': True}
+    assert get_record_store().get_share_link(token)['failed_attempts'] == 0
+
+    for _ in range(share_route.MAX_SHARE_PASSWORD_FAILURES):
+        resp = _fetch_share(client, token, 'wrong000')
+        assert resp.status_code == 401
+        assert json.loads(resp.data) == {'error': '密码错误', 'need_password': True}
+
+    link = get_record_store().get_share_link(token)
+    assert link['failed_attempts'] == share_route.MAX_SHARE_PASSWORD_FAILURES
+    assert link['locked_until'] == (
+        base + timedelta(minutes=share_route.SHARE_PASSWORD_LOCK_MINUTES)
+    ).isoformat()
+
+    # 锁定期间正确密码返回完全相同的 401 响应体。
+    locked = _fetch_share(client, token, 'share8888')
+    assert locked.status_code == 401
+    assert json.loads(locked.data) == {'error': '密码错误', 'need_password': True}
+    assert get_record_store().get_share_link(token)['failed_attempts'] == (
+        share_route.MAX_SHARE_PASSWORD_FAILURES
+    )
+
+    # 锁定过期后正确密码恢复访问并清零计数。
+    monkeypatch.setattr(
+        share_route, '_now',
+        lambda: base + timedelta(minutes=share_route.SHARE_PASSWORD_LOCK_MINUTES + 1),
+    )
+    unlocked = _fetch_share(client, token, 'share8888')
+    assert unlocked.status_code == 200, unlocked.data
+    link = get_record_store().get_share_link(token)
+    assert link['failed_attempts'] == 0
+    assert link['locked_until'] is None
+
+
+def test_share_media_signed_urls_keep_working_while_locked(client, auth_header, monkeypatch):
+    """分享入口锁定不应影响已签发的媒体令牌。"""
+    from datetime import datetime
+    from backend.routes import share as share_route
+
+    filename = 'share_lockout_media.png'
+    with open(os.path.join(helpers_module.UPLOAD_FOLDER, filename), 'wb') as handle:
+        handle.write(PNG_1PX)
+    _create_record(client, auth_header, mode='food', rating=5,
+                   images=[f'/uploads/{filename}'])
+
+    token = json.loads(_create_share(
+        client, auth_header, modeFilter='food', password='share8888',
+    ).data)['token']
+    unlocked = json.loads(_fetch_share(client, token, 'share8888').data)
+    media_url = unlocked['records'][0]['images'][0]
+    assert client.get(media_url).status_code == 200
+
+    monkeypatch.setattr(share_route, '_now', lambda: datetime(2026, 1, 1, 12, 0, 0))
+    for _ in range(share_route.MAX_SHARE_PASSWORD_FAILURES):
+        assert _fetch_share(client, token, 'wrong000').status_code == 401
+
+    # 入口已锁定：正确密码仍 401，但之前签发的签名媒体 URL 必须保持可用。
+    locked = _fetch_share(client, token, 'share8888')
+    assert locked.status_code == 401
+    assert json.loads(locked.data) == {'error': '密码错误', 'need_password': True}
+    assert client.get(media_url).status_code == 200
+
+
 def test_share_revocation_and_expiry(client, auth_header):
     from datetime import datetime, timedelta
     from backend.helpers import get_record_store

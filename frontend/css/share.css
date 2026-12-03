@@ -60,3 +60,11 @@
     .share-gallery { width: 100vw; height: 100dvh; border-radius: 0; }
 }
 @keyframes shareEnter { from { opacity: 0; transform: translateY(18px); } }
+
+.share-media-expired { margin: 0 0 18px; padding: 16px 18px; border: 1px solid color-mix(in srgb, var(--primary) 35%, var(--border)); border-radius: 16px; background: var(--bg-elevated); color: var(--text-sec); }
+.share-media-expired strong { display: block; color: var(--text); font-size: 14px; margin-bottom: 4px; }
+.share-media-expired p { margin: 0 0 10px; font-size: 13px; }
+.share-media-expired form { display: flex; flex-wrap: wrap; gap: 8px; align-items: flex-end; }
+.share-media-expired .form-label { flex-basis: 100%; }
+.share-media-expired .form-input { flex: 1 1 160px; }
+.share-media-expired .password-error { flex-basis: 100%; margin: 0; }
